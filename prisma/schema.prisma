@@ -1,0 +1,496 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ==========================================
+// 1. DYNAMIC RBAC & AUTHENTICATION
+// ==========================================
+
+enum SystemRoleKey {
+  SUPER_ADMIN
+  RECEPTIONIST
+  COACH
+  MEDIA
+  CUSTOM
+}
+
+model Role {
+  id          String           @id @default(cuid())
+  key         String           @unique
+  systemKey   SystemRoleKey    @default(CUSTOM)
+  nameEn      String
+  nameAr      String
+  description String?
+  isSystem    Boolean          @default(false)
+  permissions RolePermission[]
+  users       User[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+}
+
+model Permission {
+  id      String           @id @default(cuid())
+  code    String           @unique
+  module  String
+  labelEn String
+  labelAr String
+  roles   RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model User {
+  id           String  @id @default(cuid())
+  email        String  @unique
+  phone        String? @unique
+  passwordHash String
+  fullName     String
+  fullNameAr   String?
+  isActive     Boolean @default(true)
+
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id])
+
+  coachId String? @unique
+  coach   Coach?  @relation(fields: [coachId], references: [id])
+
+  staffProfile    Staff?
+  payments        Payment[]        @relation("RecordedPayments")
+  checkIns        CheckIn[]        @relation("RecordedCheckIns")
+  expenses        Expense[]        @relation("RecordedExpenses")
+  auditLogs       AuditLog[]
+  handledBookings BookingRequest[] @relation("HandledBookings")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ==========================================
+// 2. COACHES & PROGRAMS (ACADEMY + WEBSITE)
+// ==========================================
+
+enum Discipline {
+  KIDS
+  MMA
+  KICKBOXING
+  BOXING
+  JIU_JITSU
+  LADIES
+  WRESTLING
+  PRIVATE
+}
+
+enum CoachCompensationType {
+  COMMISSION
+  SALARY
+  BOTH
+}
+
+model Coach {
+  id                String                @id @default(cuid())
+  slug              String                @unique
+  nameEn            String
+  nameAr            String
+  phone             String?
+  discipline        Discipline
+  compensationType  CoachCompensationType @default(COMMISSION)
+  commissionPercent Decimal               @default(50.00) @db.Decimal(5, 2)
+  monthlySalary     Decimal               @default(0.00) @db.Decimal(10, 2)
+  isActive          Boolean               @default(true)
+
+  // Website CMS Fields
+  showOnWebsite   Boolean @default(true)
+  websiteOrder    Int     @default(0)
+  isFounder       Boolean @default(false)
+  websiteTitleEn  String
+  websiteTitleAr  String
+  bioEn           String? @db.Text
+  bioAr           String? @db.Text
+  imageUrl        String?
+  specialtiesJson Json?
+  credentialsJson Json?
+
+  user          User?
+  trainees      Trainee[]
+  subscriptions Subscription[]
+  payments      Payment[]
+  settlements   CoachSettlement[]
+  leadPrograms  Program[]      @relation("LeadCoachPrograms")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Program {
+  id          String     @id @default(cuid())
+  slug        String     @unique
+  discipline  Discipline
+  priority    Int        @default(0)
+  isPublished Boolean    @default(true)
+
+  nameEn             String
+  nameAr             String
+  eyebrowEn          String
+  eyebrowAr          String
+  taglineEn          String
+  taglineAr          String
+  shortDescriptionEn String  @db.Text
+  shortDescriptionAr String  @db.Text
+  fullDescriptionEn  String  @db.Text
+  fullDescriptionAr  String  @db.Text
+  imageUrl           String?
+  ageOrFocusEn       String?
+  ageOrFocusAr       String?
+  intensityEn        String?
+  intensityAr        String?
+
+  leadCoachId      String?
+  leadCoach        Coach?  @relation("LeadCoachPrograms", fields: [leadCoachId], references: [id])
+  leadCoachLabelEn String?
+  leadCoachLabelAr String?
+
+  benefitsJson       Json?
+  classStructureJson Json?
+  scheduleJson       Json?
+
+  packages Package[]
+  bookings BookingRequest[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Package {
+  id            String         @id @default(cuid())
+  nameEn        String
+  nameAr        String
+  programId     String?
+  program       Program?       @relation(fields: [programId], references: [id])
+  sessionCount  Int
+  durationDays  Int
+  priceEgp      Decimal        @db.Decimal(10, 2)
+  isActive      Boolean        @default(true)
+  subscriptions Subscription[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+}
+
+// ==========================================
+// 3. TRAINEES, SUBSCRIPTIONS & CHECK-INS
+// ==========================================
+
+enum OwnershipType {
+  ACADEMY_DIRECT
+  COACH_AFFILIATED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  FROZEN
+  EXPIRED
+  COMPLETED
+  CANCELLED
+}
+
+model Trainee {
+  id            String        @id @default(cuid())
+  code          String        @unique
+  fullName      String
+  phone         String        @unique
+  whatsappPhone String?
+  dateOfBirth   DateTime?
+  discipline    Discipline
+  ownershipType OwnershipType @default(ACADEMY_DIRECT)
+  coachId       String?
+  coach         Coach?        @relation(fields: [coachId], references: [id])
+  notes         String?
+  isActive      Boolean       @default(true)
+
+  subscriptions Subscription[]
+  checkIns      CheckIn[]
+  convertedFrom BookingRequest?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Subscription {
+  id        String   @id @default(cuid())
+  traineeId String
+  trainee   Trainee  @relation(fields: [traineeId], references: [id])
+  packageId String?
+  package   Package? @relation(fields: [packageId], references: [id])
+
+  ownershipType     OwnershipType
+  coachId           String?
+  coach             Coach?        @relation(fields: [coachId], references: [id])
+  commissionPercent Decimal       @default(0.00) @db.Decimal(5, 2)
+
+  totalSessions     Int
+  remainingSessions Int
+  startDate         DateTime           @default(now())
+  expiresAt         DateTime
+  frozenDaysTotal   Int                @default(0)
+  status            SubscriptionStatus @default(ACTIVE)
+
+  packagePrice     Decimal @db.Decimal(10, 2)
+  discountAmount   Decimal @default(0.00) @db.Decimal(10, 2)
+  netTotal         Decimal @db.Decimal(10, 2)
+  totalPaid        Decimal @default(0.00) @db.Decimal(10, 2)
+  remainingBalance Decimal @db.Decimal(10, 2)
+
+  payments Payment[]
+  freezes  SubscriptionFreeze[]
+  checkIns CheckIn[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, expiresAt])
+  @@index([coachId])
+}
+
+model SubscriptionFreeze {
+  id             String       @id @default(cuid())
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  days           Int
+  reason         String?
+  frozenAt       DateTime     @default(now())
+  resumedAt      DateTime?
+  createdById    String
+}
+
+model CheckIn {
+  id             String       @id @default(cuid())
+  traineeId      String
+  trainee        Trainee      @relation(fields: [traineeId], references: [id])
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
+  recordedById   String
+  recordedBy     User         @relation("RecordedCheckIns", fields: [recordedById], references: [id])
+  checkedInAt    DateTime     @default(now())
+  notes          String?
+
+  @@index([checkedInAt])
+}
+
+// ==========================================
+// 4. PAYMENTS, EXPENSES & DAILY CLOSINGS
+// ==========================================
+
+enum PaymentMethod {
+  CASH
+  INSTAPAY
+  VODAFONE_CASH
+}
+
+model Payment {
+  id             String       @id @default(cuid())
+  receiptNumber  String       @unique
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
+  coachId        String?
+  coach          Coach?       @relation(fields: [coachId], references: [id])
+
+  amountPaid            Decimal       @db.Decimal(10, 2)
+  paymentMethod         PaymentMethod
+  coachCommissionAmount Decimal       @default(0.00) @db.Decimal(10, 2)
+  academyShareAmount    Decimal       @db.Decimal(10, 2)
+
+  settledAt    DateTime?
+  settlementId String?
+  settlement   CoachSettlement? @relation(fields: [settlementId], references: [id])
+
+  paidAt       DateTime @default(now())
+  recordedById String
+  recordedBy   User     @relation("RecordedPayments", fields: [recordedById], references: [id])
+  notes        String?
+
+  @@index([paidAt])
+  @@index([coachId, paidAt])
+  @@index([coachId, settledAt])
+  @@index([paymentMethod, paidAt])
+}
+
+model CoachSettlement {
+  id                String    @id @default(cuid())
+  coachId           String
+  coach             Coach     @relation(fields: [coachId], references: [id])
+  commissionTotal   Decimal   @default(0.00) @db.Decimal(10, 2)
+  salaryTotal       Decimal   @default(0.00) @db.Decimal(10, 2)
+  totalPaidToCoach  Decimal   @db.Decimal(10, 2)
+  paymentsCount     Int       @default(0)
+  periodFrom        DateTime
+  periodTo          DateTime
+  settledById       String
+  settledAt         DateTime  @default(now())
+  notes             String?
+  payments          Payment[]
+}
+
+enum ExpenseCategory {
+  RENT
+  UTILITIES
+  CLEANING
+  SUPPLIES
+  MAINTENANCE
+  MARKETING
+  OTHER
+}
+
+model Expense {
+  id            String          @id @default(cuid())
+  title         String
+  category      ExpenseCategory
+  amount        Decimal         @db.Decimal(10, 2)
+  paymentMethod PaymentMethod   @default(CASH)
+  incurredAt    DateTime        @default(now())
+  recordedById  String
+  recordedBy    User            @relation("RecordedExpenses", fields: [recordedById], references: [id])
+  notes         String?
+}
+
+// ==========================================
+// 5. HR, STAFF, ADVANCES (سلف) & PAYROLL
+// ==========================================
+
+model Staff {
+  id          String            @id @default(cuid())
+  userId      String?           @unique
+  user        User?             @relation(fields: [userId], references: [id])
+  fullName    String
+  phone       String
+  jobTitle    String
+  baseSalary  Decimal           @db.Decimal(10, 2)
+  isActive    Boolean           @default(true)
+  attendances StaffAttendance[]
+  adjustments StaffAdjustment[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+}
+
+model StaffAttendance {
+  id       String    @id @default(cuid())
+  staffId  String
+  staff    Staff     @relation(fields: [staffId], references: [id])
+  date     DateTime  @db.Date
+  checkIn  DateTime?
+  checkOut DateTime?
+  status   String
+}
+
+enum AdjustmentType {
+  ADVANCE
+  BONUS
+  DEDUCTION
+}
+
+model StaffAdjustment {
+  id         String         @id @default(cuid())
+  staffId    String
+  staff      Staff          @relation(fields: [staffId], references: [id])
+  type       AdjustmentType
+  amount     Decimal        @db.Decimal(10, 2)
+  reason     String?
+  month      Int
+  year       Int
+  recordedAt DateTime       @default(now())
+}
+
+// ==========================================
+// 6. WEBSITE CMS & BOOKING REQUESTS
+// ==========================================
+
+enum BookingMode {
+  TRIAL
+  PRIVATE
+}
+
+enum BookingStatus {
+  NEW
+  CONTACTED
+  SCHEDULED
+  CONVERTED
+  CANCELLED
+}
+
+model BookingRequest {
+  id           String        @id @default(cuid())
+  athleteName  String
+  phone        String
+  programId    String?
+  program      Program?      @relation(fields: [programId], references: [id])
+  programLabel String
+  mode         BookingMode   @default(TRIAL)
+  notes        String?       @db.Text
+  status       BookingStatus @default(NEW)
+
+  handledById        String?
+  handledBy          User?    @relation("HandledBookings", fields: [handledById], references: [id])
+  convertedTraineeId String?  @unique
+  convertedTrainee   Trainee? @relation(fields: [convertedTraineeId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model FaqItem {
+  id          String  @id @default(cuid())
+  questionEn  String
+  questionAr  String
+  answerEn    String  @db.Text
+  answerAr    String  @db.Text
+  sortOrder   Int     @default(0)
+  isPublished Boolean @default(true)
+}
+
+model SiteSetting {
+  key       String   @id
+  valueJson Json
+  updatedAt DateTime @updatedAt
+}
+
+model DynamicSection {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  titleEn     String
+  titleAr     String
+  subtitleEn  String?
+  subtitleAr  String?
+  contentJson Json
+  sortOrder   Int      @default(0)
+  isPublished Boolean  @default(true)
+  updatedAt   DateTime @updatedAt
+}
+
+// ==========================================
+// 7. AUDIT LOG
+// ==========================================
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}

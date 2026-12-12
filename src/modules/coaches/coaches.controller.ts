@@ -1,0 +1,195 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { CoachCompensationType, Discipline } from '@prisma/client';
+import {
+  IsBoolean,
+  IsEnum,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
+import { CoachesService } from './coaches.service';
+import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import {
+  AuthenticatedUser,
+  CurrentUser,
+} from '../../common/decorators/current-user.decorator';
+
+class CreateCoachDto {
+  @IsString()
+  slug!: string;
+
+  @IsString()
+  nameEn!: string;
+
+  @IsString()
+  nameAr!: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsEnum(Discipline)
+  discipline!: Discipline;
+
+  @IsOptional()
+  @IsEnum(CoachCompensationType)
+  compensationType?: CoachCompensationType;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  commissionPercent?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  monthlySalary?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  showOnWebsite?: boolean;
+
+  @IsOptional()
+  @IsNumber()
+  websiteOrder?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isFounder?: boolean;
+
+  @IsString()
+  websiteTitleEn!: string;
+
+  @IsString()
+  websiteTitleAr!: string;
+
+  @IsOptional()
+  @IsString()
+  bioEn?: string;
+
+  @IsOptional()
+  @IsString()
+  bioAr?: string;
+
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
+}
+
+class SettleCoachDto {
+  @IsOptional()
+  @IsString()
+  from?: string;
+
+  @IsOptional()
+  @IsString()
+  to?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  includeSalary?: boolean;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+@ApiTags('Coaches')
+@ApiBearerAuth()
+@Controller('coaches')
+export class CoachesController {
+  constructor(private readonly coachesService: CoachesService) {}
+
+  @Get('me/portal')
+  @RequirePermissions('closings:view_own')
+  getMyPortal(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('month') month?: string,
+    @Query('year') year?: string,
+  ) {
+    return this.coachesService.getMyPortal(
+      user,
+      month ? Number(month) : undefined,
+      year ? Number(year) : undefined,
+    );
+  }
+
+  @Get()
+  @RequirePermissions('coaches:read')
+  findAll() {
+    return this.coachesService.findAll();
+  }
+
+  @Get(':id')
+  @RequirePermissions('coaches:read')
+  findOne(@Param('id') id: string) {
+    return this.coachesService.findOne(id);
+  }
+
+  @Post()
+  @RequirePermissions('coaches:write')
+  create(@Body() dto: CreateCoachDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.coachesService.create(dto, user.id);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('coaches:write')
+  update(
+    @Param('id') id: string,
+    @Body() dto: Record<string, unknown>,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.coachesService.update(id, dto, user.id);
+  }
+
+  @Get(':id/settlement')
+  @RequirePermissions('closings:view_own')
+  getSettlement(
+    @Param('id') id: string,
+    @Query('from') fromStr: string,
+    @Query('to') toStr: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const now = new Date();
+    const from = fromStr
+      ? new Date(`${fromStr}T00:00:00`)
+      : new Date(now.getFullYear(), now.getMonth(), 1);
+    const to = toStr
+      ? new Date(`${toStr}T23:59:59.999`)
+      : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+    return this.coachesService.getSettlement(id, from, to, user);
+  }
+
+  @Post(':id/settle')
+  @RequirePermissions('coaches:write')
+  settle(
+    @Param('id') id: string,
+    @Body() dto: SettleCoachDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const now = new Date();
+    const from = dto.from
+      ? new Date(`${dto.from}T00:00:00`)
+      : new Date(now.getFullYear(), now.getMonth(), 1);
+    const to = dto.to
+      ? new Date(`${dto.to}T23:59:59.999`)
+      : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+    return this.coachesService.settleCoach(
+      id,
+      { from, to, includeSalary: dto.includeSalary, notes: dto.notes },
+      user.id,
+    );
+  }
+}

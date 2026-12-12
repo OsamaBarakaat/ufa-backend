@@ -1,0 +1,149 @@
+import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { OwnershipType, PaymentMethod } from '@prisma/client';
+import {
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
+import { SubscriptionsService } from './subscriptions.service';
+import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import {
+  AuthenticatedUser,
+  CurrentUser,
+} from '../../common/decorators/current-user.decorator';
+
+class CreatePackageDto {
+  @IsString()
+  nameEn!: string;
+
+  @IsString()
+  nameAr!: string;
+
+  @IsOptional()
+  @IsString()
+  programId?: string;
+
+  @IsInt()
+  @Min(1)
+  sessionCount!: number;
+
+  @IsInt()
+  @Min(1)
+  durationDays!: number;
+
+  @IsNumber()
+  @Min(0)
+  priceEgp!: number;
+}
+
+class CreateSubscriptionDto {
+  @IsString()
+  traineeId!: string;
+
+  @IsOptional()
+  @IsString()
+  packageId?: string;
+
+  @IsOptional()
+  @IsEnum(OwnershipType)
+  ownershipType?: OwnershipType;
+
+  @IsOptional()
+  @IsString()
+  coachId?: string;
+
+  @IsInt()
+  @Min(1)
+  totalSessions!: number;
+
+  @IsInt()
+  @Min(1)
+  durationDays!: number;
+
+  @IsNumber()
+  @Min(0)
+  packagePrice!: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discountAmount?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  initialPaidAmount?: number;
+
+  @IsOptional()
+  @IsEnum(PaymentMethod)
+  paymentMethod?: PaymentMethod;
+}
+
+class FreezeDto {
+  @IsInt()
+  @Min(1)
+  days!: number;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
+@ApiTags('Subscriptions & Packages')
+@ApiBearerAuth()
+@Controller('subscriptions')
+export class SubscriptionsController {
+  constructor(private readonly subscriptionsService: SubscriptionsService) {}
+
+  @Get('packages')
+  @RequirePermissions('trainees:read')
+  listPackages() {
+    return this.subscriptionsService.listPackages();
+  }
+
+  @Post('packages')
+  @RequirePermissions('packages:write')
+  createPackage(@Body() dto: CreatePackageDto) {
+    return this.subscriptionsService.createPackage(dto);
+  }
+
+  @Post()
+  @RequirePermissions('subscriptions:write')
+  create(
+    @Body() dto: CreateSubscriptionDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.subscriptionsService.createSubscription(dto, user.id);
+  }
+
+  @Post(':id/freeze')
+  @RequirePermissions('subscriptions:write')
+  freeze(
+    @Param('id') id: string,
+    @Body() dto: FreezeDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.subscriptionsService.freezeSubscription(
+      id,
+      dto.days,
+      dto.reason,
+      user.id,
+    );
+  }
+
+  @Post(':id/resume')
+  @RequirePermissions('subscriptions:write')
+  resume(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.subscriptionsService.resumeSubscription(id, user.id);
+  }
+
+  @Get('expiring-soon')
+  @RequirePermissions('trainees:read')
+  getExpiringSoon(@CurrentUser() user: AuthenticatedUser) {
+    return this.subscriptionsService.getExpiringSoon(user);
+  }
+}
