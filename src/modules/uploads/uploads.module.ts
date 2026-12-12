@@ -15,10 +15,13 @@ import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { existsSync, mkdirSync } from 'fs';
 import { diskStorage } from 'multer';
+import { tmpdir } from 'os';
 import { extname, join } from 'path';
 import { Public } from '../../common/decorators/permissions.decorator';
 
-const UPLOAD_DIR = join(process.cwd(), 'uploads');
+const UPLOAD_DIR = process.env.VERCEL
+  ? join(tmpdir(), 'uploads')
+  : join(process.cwd(), 'uploads');
 if (!existsSync(UPLOAD_DIR)) {
   mkdirSync(UPLOAD_DIR, { recursive: true });
 }
