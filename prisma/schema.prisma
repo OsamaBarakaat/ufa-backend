@@ -35,12 +35,13 @@ model Role {
 }
 
 model Permission {
-  id      String           @id @default(cuid())
-  code    String           @unique
-  module  String
-  labelEn String
-  labelAr String
-  roles   RolePermission[]
+  id            String           @id @default(cuid())
+  code          String           @unique
+  module        String
+  labelEn       String
+  labelAr       String
+  roles         RolePermission[]
+  userOverrides UserPermission[]
 }
 
 model RolePermission {
@@ -50,6 +51,16 @@ model RolePermission {
   permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
 
   @@id([roleId, permissionId])
+}
+
+model UserPermission {
+  userId       String
+  permissionId String
+  granted      Boolean    @default(true)
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([userId, permissionId])
 }
 
 model User {
@@ -68,6 +79,7 @@ model User {
   coach   Coach?  @relation(fields: [coachId], references: [id])
 
   staffProfile    Staff?
+  userOverrides   UserPermission[]
   payments        Payment[]        @relation("RecordedPayments")
   checkIns        CheckIn[]        @relation("RecordedCheckIns")
   expenses        Expense[]        @relation("RecordedExpenses")
@@ -120,6 +132,8 @@ model Coach {
   bioEn           String? @db.Text
   bioAr           String? @db.Text
   imageUrl        String?
+  videoUrl        String?
+  galleryJson     Json?
   specialtiesJson Json?
   credentialsJson Json?
 
@@ -152,6 +166,8 @@ model Program {
   fullDescriptionEn  String  @db.Text
   fullDescriptionAr  String  @db.Text
   imageUrl           String?
+  videoUrl           String?
+  galleryJson        Json?
   ageOrFocusEn       String?
   ageOrFocusAr       String?
   intensityEn        String?

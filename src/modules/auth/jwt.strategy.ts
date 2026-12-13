@@ -4,6 +4,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
+import { resolveEffectivePermissions } from '../../common/utils/permissions.util';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -27,6 +28,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
             permissions: { include: { permission: true } },
           },
         },
+        userOverrides: {
+          include: { permission: true },
+        },
       },
     });
 
@@ -41,7 +45,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       fullNameAr: user.fullNameAr,
       roleKey: user.role.key,
       systemKey: user.role.systemKey,
-      permissions: user.role.permissions.map((rp) => rp.permission.code),
+      permissions: resolveEffectivePermissions(
+        user.role.permissions,
+        user.userOverrides,
+      ),
       coachId: user.coachId,
     };
   }

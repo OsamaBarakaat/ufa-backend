@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
+import { resolveEffectivePermissions } from '../../common/utils/permissions.util';
 
 @Injectable()
 export class AuthService {
@@ -19,6 +20,9 @@ export class AuthService {
             permissions: { include: { permission: true } },
           },
         },
+        userOverrides: {
+          include: { permission: true },
+        },
         coach: {
           select: { id: true, nameEn: true, nameAr: true, discipline: true },
         },
@@ -34,7 +38,10 @@ export class AuthService {
       throw new UnauthorizedException('بيانات الدخول غير صحيحة');
     }
 
-    const permissions = user.role.permissions.map((rp) => rp.permission.code);
+    const permissions = resolveEffectivePermissions(
+      user.role.permissions,
+      user.userOverrides,
+    );
     const accessToken = await this.jwtService.signAsync({
       sub: user.id,
       role: user.role.key,
@@ -70,6 +77,9 @@ export class AuthService {
             permissions: { include: { permission: true } },
           },
         },
+        userOverrides: {
+          include: { permission: true },
+        },
         coach: {
           select: { id: true, nameEn: true, nameAr: true, discipline: true },
         },
@@ -89,7 +99,10 @@ export class AuthService {
         nameEn: user.role.nameEn,
         nameAr: user.role.nameAr,
       },
-      permissions: user.role.permissions.map((rp) => rp.permission.code),
+      permissions: resolveEffectivePermissions(
+        user.role.permissions,
+        user.userOverrides,
+      ),
       coachId: user.coachId,
       coach: user.coach,
     };

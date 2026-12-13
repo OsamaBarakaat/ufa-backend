@@ -80,6 +80,13 @@ class CreateProgramDto {
 
   @IsOptional()
   @IsString()
+  videoUrl?: string;
+
+  @IsOptional()
+  galleryJson?: unknown;
+
+  @IsOptional()
+  @IsString()
   ageOrFocusEn?: string;
 
   @IsOptional()
@@ -216,6 +223,7 @@ export class CmsController {
     const prog = await this.prisma.program.create({
       data: {
         ...dto,
+        galleryJson: dto.galleryJson as Prisma.InputJsonValue | undefined,
         benefitsJson: dto.benefitsJson as Prisma.InputJsonValue | undefined,
         classStructureJson: dto.classStructureJson as Prisma.InputJsonValue | undefined,
         scheduleJson: dto.scheduleJson as Prisma.InputJsonValue | undefined,

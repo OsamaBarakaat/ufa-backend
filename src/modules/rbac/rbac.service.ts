@@ -147,7 +147,17 @@ export class RbacService {
         fullNameAr: true,
         isActive: true,
         roleId: true,
-        role: { select: { id: true, key: true, nameEn: true, nameAr: true } },
+        role: {
+          select: {
+            id: true,
+            key: true,
+            systemKey: true,
+            nameEn: true,
+            nameAr: true,
+            permissions: { include: { permission: true } },
+          },
+        },
+        userOverrides: { include: { permission: true } },
         coachId: true,
         coach: { select: { id: true, nameEn: true, nameAr: true } },
         createdAt: true,
@@ -214,5 +224,69 @@ export class RbacService {
       entityId: userId,
     });
     return user;
+  }
+
+  async updateUserPermissions(
+    userId: string,
+    grantedIds: string[],
+    revokedIds: string[],
+    actorId: string,
+  ) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundException('المستخدم غير موجود');
+
+    const rows = [
+      ...grantedIds.map((permissionId) => ({ userId, permissionId, granted: true })),
+      ...revokedIds
+        .filter((id) => !grantedIds.includes(id))
+        .map((permissionId) => ({ userId, permissionId, granted: false })),
+    ];
+
+    await this.prisma.$transaction([
+      this.prisma.userPermission.deleteMany({ where: { userId } }),
+      ...(rows.length > 0
+        ? [this.prisma.userPermission.createMany({ data: rows })]
+        : []),
+    ]);
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'USER_PERMISSIONS_UPDATED',
+      entityType: 'User',
+      entityId: userId,
+      metadata: { grantedCount: grantedIds.length, revokedCount: revokedIds.length },
+    });
+
+    return this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        userOverrides: { include: { permission: true } },
+      },
+    });
+  }
+
+  async deleteUser(userId: string, actorId: string) {
+    if (userId === actorId) {
+      throw new BadRequestException('لا يمكنك حذف حسابك الحالي');
+    }
+    const existing = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { role: true },
+    });
+    if (!existing) throw new NotFoundException('المستخدم غير موجود');
+    if (existing.role.systemKey === 'SUPER_ADMIN') {
+      throw new BadRequestException('لا يمكن حذف حساب السوبر أدمن');
+    }
+    await this.prisma.user.delete({ where: { id: userId } });
+    await this.audit.log({
+      userId: actorId,
+      action: 'USER_DELETED',
+      entityType: 'User',
+      entityId: userId,
+      metadata: { email: existing.email },
+    });
+    return { deleted: true, id: userId };
   }
 }

@@ -54,6 +54,8 @@ export class CoachesService {
       bioEn?: string;
       bioAr?: string;
       imageUrl?: string;
+      videoUrl?: string;
+      galleryJson?: unknown;
     },
     actorId: string,
   ) {
@@ -75,6 +77,8 @@ export class CoachesService {
         bioEn: dto.bioEn,
         bioAr: dto.bioAr,
         imageUrl: dto.imageUrl,
+        videoUrl: dto.videoUrl,
+        galleryJson: dto.galleryJson as Prisma.InputJsonValue | undefined,
       },
     });
 
@@ -111,6 +115,8 @@ export class CoachesService {
       bioEn: string;
       bioAr: string;
       imageUrl: string;
+      videoUrl: string;
+      galleryJson: unknown;
       specialtiesJson: Record<string, unknown>;
       credentialsJson: Record<string, unknown>;
     }>,
@@ -123,6 +129,7 @@ export class CoachesService {
       where: { id },
       data: {
         ...dto,
+        galleryJson: dto.galleryJson as Prisma.InputJsonValue | undefined,
         specialtiesJson: dto.specialtiesJson as Prisma.InputJsonValue | undefined,
         credentialsJson: dto.credentialsJson as Prisma.InputJsonValue | undefined,
       },
@@ -136,6 +143,132 @@ export class CoachesService {
     });
 
     return updated;
+  }
+
+  async toggleActive(id: string, isActive: boolean, actorId: string) {
+    const existing = await this.prisma.coach.findUnique({
+      where: { id },
+      include: { user: true },
+    });
+    if (!existing) throw new NotFoundException('المدرب غير موجود');
+
+    await this.prisma.$transaction([
+      this.prisma.coach.update({
+        where: { id },
+        data: { isActive },
+      }),
+      ...(existing.user
+        ? [
+            this.prisma.user.update({
+              where: { id: existing.user.id },
+              data: { isActive },
+            }),
+          ]
+        : []),
+    ]);
+
+    await this.audit.log({
+      userId: actorId,
+      action: isActive ? 'COACH_ACTIVATED' : 'COACH_DEACTIVATED',
+      entityType: 'Coach',
+      entityId: id,
+    });
+
+    return { id, isActive };
+  }
+
+  async remove(
+    id: string,
+    mode: 'transfer_coach' | 'transfer_agamy' | 'unassigned',
+    targetCoachId: string | undefined,
+    actorId: string,
+  ) {
+    const existing = await this.prisma.coach.findUnique({
+      where: { id },
+      include: {
+        user: true,
+        _count: { select: { trainees: true, subscriptions: true } },
+      },
+    });
+    if (!existing) throw new NotFoundException('المدرب غير موجود');
+    if (existing.isFounder) {
+      throw new BadRequestException('لا يمكن حذف حساب الشريك المؤسس');
+    }
+
+    let resolvedTargetCoachId: string | null = null;
+    if (mode === 'transfer_agamy') {
+      const agamy = await this.prisma.coach.findFirst({
+        where: {
+          id: { not: id },
+          OR: [{ isFounder: true }, { slug: 'agamy' }],
+        },
+      });
+      if (!agamy) {
+        throw new BadRequestException('لم يتم العثور على حساب كابتن عجمي للتحويل');
+      }
+      resolvedTargetCoachId = agamy.id;
+    } else if (mode === 'transfer_coach') {
+      if (!targetCoachId || targetCoachId === id) {
+        throw new BadRequestException('يرجى اختيار المدرب البديل');
+      }
+      const target = await this.prisma.coach.findUnique({
+        where: { id: targetCoachId },
+      });
+      if (!target) {
+        throw new BadRequestException('المدرب البديل غير موجود');
+      }
+      resolvedTargetCoachId = target.id;
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.trainee.updateMany({
+        where: { coachId: id },
+        data: { coachId: resolvedTargetCoachId },
+      });
+      await tx.subscription.updateMany({
+        where: { coachId: id },
+        data: { coachId: resolvedTargetCoachId },
+      });
+      await tx.program.updateMany({
+        where: { leadCoachId: id },
+        data: { leadCoachId: resolvedTargetCoachId },
+      });
+      await tx.payment.updateMany({
+        where: { coachId: id },
+        data: { coachId: null },
+      });
+      await tx.coachSettlement.deleteMany({
+        where: { coachId: id },
+      });
+      if (existing.user) {
+        await tx.user.update({
+          where: { id: existing.user.id },
+          data: { coachId: null, isActive: false },
+        });
+      }
+      await tx.coach.delete({ where: { id } });
+    });
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'COACH_DELETED',
+      entityType: 'Coach',
+      entityId: id,
+      metadata: {
+        nameEn: existing.nameEn,
+        mode,
+        targetCoachId: resolvedTargetCoachId,
+        affectedTrainees: existing._count.trainees,
+      },
+    });
+
+    return {
+      deleted: true,
+      id,
+      mode,
+      targetCoachId: resolvedTargetCoachId,
+      affectedTrainees: existing._count.trainees,
+    };
   }
 
   async getSettlement(

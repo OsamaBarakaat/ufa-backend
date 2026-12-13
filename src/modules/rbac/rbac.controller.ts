@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsArray, IsBoolean, IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 import { RbacService } from './rbac.service';
@@ -135,5 +135,26 @@ export class RbacController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.rbacService.toggleUserActive(id, dto.isActive, user.id);
+  }
+
+  @Put('users/:id/permissions')
+  @RequirePermissions('roles:manage')
+  updateUserPermissions(
+    @Param('id') id: string,
+    @Body() dto: { grantedIds?: string[]; revokedIds?: string[] },
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.rbacService.updateUserPermissions(
+      id,
+      dto.grantedIds ?? [],
+      dto.revokedIds ?? [],
+      user.id,
+    );
+  }
+
+  @Delete('users/:id')
+  @RequirePermissions('roles:manage')
+  deleteUser(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.rbacService.deleteUser(id, user.id);
   }
 }

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -86,6 +87,13 @@ class CreateCoachDto {
   @IsOptional()
   @IsString()
   imageUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  videoUrl?: string;
+
+  @IsOptional()
+  galleryJson?: unknown;
 }
 
 class SettleCoachDto {
@@ -152,6 +160,27 @@ export class CoachesController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.coachesService.update(id, dto, user.id);
+  }
+
+  @Patch(':id/toggle-active')
+  @RequirePermissions('coaches:write')
+  toggleActive(
+    @Param('id') id: string,
+    @Body() dto: { isActive: boolean },
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.coachesService.toggleActive(id, Boolean(dto.isActive), user.id);
+  }
+
+  @Delete(':id')
+  @RequirePermissions('coaches:write')
+  remove(
+    @Param('id') id: string,
+    @Query('mode') mode: 'transfer_coach' | 'transfer_agamy' | 'unassigned' = 'unassigned',
+    @Query('targetCoachId') targetCoachId: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.coachesService.remove(id, mode, targetCoachId, user.id);
   }
 
   @Get(':id/settlement')
