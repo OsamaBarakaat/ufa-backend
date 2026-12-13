@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { CoachCompensationType, Discipline, Prisma } from '@prisma/client';
+import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
 import { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
@@ -21,6 +22,7 @@ export class CoachesService {
       orderBy: [{ websiteOrder: 'asc' }, { nameEn: 'asc' }],
       include: {
         _count: { select: { trainees: true, subscriptions: true } },
+        user: { select: { id: true, email: true, isActive: true } },
       },
     });
   }
@@ -42,6 +44,8 @@ export class CoachesService {
       nameEn: string;
       nameAr: string;
       phone?: string;
+      email: string;
+      password: string;
       discipline: Discipline;
       compensationType?: CoachCompensationType;
       commissionPercent?: number;
@@ -60,28 +64,59 @@ export class CoachesService {
     },
     actorId: string,
   ) {
-    const coach = await this.prisma.coach.create({
-      data: {
-        slug: dto.slug,
-        nameEn: dto.nameEn,
-        nameAr: dto.nameAr,
-        phone: dto.phone,
-        discipline: dto.discipline,
-        compensationType: dto.compensationType ?? 'COMMISSION',
-        commissionPercent: dto.commissionPercent ?? 50,
-        monthlySalary: dto.monthlySalary ?? 0,
-        sessionRate: dto.sessionRate ?? 0,
-        showOnWebsite: dto.showOnWebsite ?? true,
-        websiteOrder: dto.websiteOrder ?? 0,
-        isFounder: dto.isFounder ?? false,
-        websiteTitleEn: dto.websiteTitleEn,
-        websiteTitleAr: dto.websiteTitleAr,
-        bioEn: dto.bioEn,
-        bioAr: dto.bioAr,
-        imageUrl: dto.imageUrl,
-        videoUrl: dto.videoUrl,
-        galleryJson: dto.galleryJson as Prisma.InputJsonValue | undefined,
-      },
+    const email = dto.email.trim().toLowerCase();
+    const existingUser = await this.prisma.user.findUnique({ where: { email } });
+    if (existingUser) {
+      throw new BadRequestException('البريد الإلكتروني مستخدم بالفعل لحساب آخر');
+    }
+
+    const coachRole = await this.prisma.role.findUnique({ where: { key: 'COACH' } });
+    if (!coachRole) {
+      throw new BadRequestException('دور المدرب غير معرف في النظام');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.password, 10);
+
+    const coach = await this.prisma.$transaction(async (tx) => {
+      const createdCoach = await tx.coach.create({
+        data: {
+          slug: dto.slug,
+          nameEn: dto.nameEn,
+          nameAr: dto.nameAr,
+          phone: dto.phone,
+          discipline: dto.discipline,
+          compensationType: dto.compensationType ?? 'COMMISSION',
+          commissionPercent: dto.commissionPercent ?? 50,
+          monthlySalary: dto.monthlySalary ?? 0,
+          sessionRate: dto.sessionRate ?? 0,
+          showOnWebsite: dto.showOnWebsite ?? true,
+          websiteOrder: dto.websiteOrder ?? 0,
+          isFounder: dto.isFounder ?? false,
+          websiteTitleEn: dto.websiteTitleEn,
+          websiteTitleAr: dto.websiteTitleAr,
+          bioEn: dto.bioEn,
+          bioAr: dto.bioAr,
+          imageUrl: dto.imageUrl,
+          videoUrl: dto.videoUrl,
+          galleryJson: dto.galleryJson as Prisma.InputJsonValue | undefined,
+        },
+      });
+
+      const createdUser = await tx.user.create({
+        data: {
+          email,
+          phone: dto.phone?.trim() || null,
+          passwordHash,
+          fullName: dto.nameEn || dto.nameAr,
+          fullNameAr: dto.nameAr,
+          roleId: coachRole.id,
+          coachId: createdCoach.id,
+          isActive: true,
+        },
+        select: { id: true, email: true, isActive: true },
+      });
+
+      return { ...createdCoach, user: createdUser };
     });
 
     await this.audit.log({
@@ -91,6 +126,7 @@ export class CoachesService {
       entityId: coach.id,
       metadata: {
         nameEn: coach.nameEn,
+        email,
         compensationType: coach.compensationType,
       },
     });
@@ -104,6 +140,8 @@ export class CoachesService {
       nameEn: string;
       nameAr: string;
       phone: string;
+      email: string;
+      password: string;
       discipline: Discipline;
       compensationType: CoachCompensationType;
       commissionPercent: number;
@@ -125,17 +163,68 @@ export class CoachesService {
     }>,
     actorId: string,
   ) {
-    const existing = await this.prisma.coach.findUnique({ where: { id } });
+    const existing = await this.prisma.coach.findUnique({
+      where: { id },
+      include: { user: true },
+    });
     if (!existing) throw new NotFoundException('المدرب غير موجود');
 
-    const updated = await this.prisma.coach.update({
-      where: { id },
-      data: {
-        ...dto,
-        galleryJson: dto.galleryJson as Prisma.InputJsonValue | undefined,
-        specialtiesJson: dto.specialtiesJson as Prisma.InputJsonValue | undefined,
-        credentialsJson: dto.credentialsJson as Prisma.InputJsonValue | undefined,
-      },
+    const { email, password, ...coachData } = dto;
+    const normalizedEmail = email?.trim().toLowerCase();
+
+    if (normalizedEmail && normalizedEmail !== existing.user?.email) {
+      const taken = await this.prisma.user.findUnique({ where: { email: normalizedEmail } });
+      if (taken) {
+        throw new BadRequestException('البريد الإلكتروني مستخدم بالفعل لحساب آخر');
+      }
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const updatedCoach = await tx.coach.update({
+        where: { id },
+        data: {
+          ...coachData,
+          galleryJson: coachData.galleryJson as Prisma.InputJsonValue | undefined,
+          specialtiesJson: coachData.specialtiesJson as Prisma.InputJsonValue | undefined,
+          credentialsJson: coachData.credentialsJson as Prisma.InputJsonValue | undefined,
+        },
+      });
+
+      if (existing.user) {
+        const userUpdate: Prisma.UserUpdateInput = {};
+        if (normalizedEmail) userUpdate.email = normalizedEmail;
+        if (password && password.trim().length >= 6) {
+          userUpdate.passwordHash = await bcrypt.hash(password.trim(), 10);
+        }
+        if (coachData.nameEn || coachData.nameAr) {
+          userUpdate.fullName = coachData.nameEn ?? updatedCoach.nameEn;
+          userUpdate.fullNameAr = coachData.nameAr ?? updatedCoach.nameAr;
+        }
+        if (Object.keys(userUpdate).length > 0) {
+          await tx.user.update({
+            where: { id: existing.user.id },
+            data: userUpdate,
+          });
+        }
+      } else if (normalizedEmail && password && password.trim().length >= 6) {
+        const coachRole = await tx.role.findUnique({ where: { key: 'COACH' } });
+        if (coachRole) {
+          await tx.user.create({
+            data: {
+              email: normalizedEmail,
+              phone: updatedCoach.phone || null,
+              passwordHash: await bcrypt.hash(password.trim(), 10),
+              fullName: updatedCoach.nameEn || updatedCoach.nameAr,
+              fullNameAr: updatedCoach.nameAr,
+              roleId: coachRole.id,
+              coachId: updatedCoach.id,
+              isActive: updatedCoach.isActive,
+            },
+          });
+        }
+      }
+
+      return updatedCoach;
     });
 
     await this.audit.log({

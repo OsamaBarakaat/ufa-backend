@@ -12,12 +12,14 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CoachCompensationType, Discipline } from '@prisma/client';
 import {
   IsBoolean,
+  IsEmail,
   IsEnum,
   IsNumber,
   IsOptional,
   IsString,
   Max,
   Min,
+  MinLength,
 } from 'class-validator';
 import { CoachesService } from './coaches.service';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
@@ -39,6 +41,13 @@ class CreateCoachDto {
   @IsOptional()
   @IsString()
   phone?: string;
+
+  @IsEmail({}, { message: 'يرجى إدخال بريد إلكتروني صحيح' })
+  email!: string;
+
+  @IsString()
+  @MinLength(6, { message: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل' })
+  password!: string;
 
   @IsEnum(Discipline)
   discipline!: Discipline;
