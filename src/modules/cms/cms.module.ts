@@ -281,6 +281,27 @@ export class CmsController {
   }
 
   @ApiBearerAuth()
+  @Patch('faqs/:id')
+  @RequirePermissions('cms:write')
+  updateFaq(
+    @Param('id') id: string,
+    @Body()
+    dto: Partial<{
+      questionEn: string;
+      questionAr: string;
+      answerEn: string;
+      answerAr: string;
+      sortOrder: number;
+      isPublished: boolean;
+    }>,
+  ) {
+    return this.prisma.faqItem.update({
+      where: { id },
+      data: dto,
+    });
+  }
+
+  @ApiBearerAuth()
   @Delete('faqs/:id')
   @RequirePermissions('cms:write')
   deleteFaq(@Param('id') id: string) {

@@ -512,3 +512,11 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([createdAt])
 }
+
+model UploadedFile {
+  id        String   @id @default(cuid())
+  filename  String   @unique
+  mimeType  String
+  data      Bytes
+  createdAt DateTime @default(now())
+}

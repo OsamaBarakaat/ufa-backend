@@ -13,58 +13,74 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { existsSync, mkdirSync } from 'fs';
-import { diskStorage } from 'multer';
+import { existsSync } from 'fs';
+import { memoryStorage } from 'multer';
 import { tmpdir } from 'os';
 import { extname, join } from 'path';
 import { Public } from '../../common/decorators/permissions.decorator';
+import { PrismaService } from '../../prisma/prisma.service';
 
-const UPLOAD_DIR = process.env.VERCEL
+const LEGACY_UPLOAD_DIR = process.env.VERCEL
   ? join(tmpdir(), 'uploads')
   : join(process.cwd(), 'uploads');
-if (!existsSync(UPLOAD_DIR)) {
-  mkdirSync(UPLOAD_DIR, { recursive: true });
-}
 
 @ApiTags('Uploads')
 @Controller('uploads')
 export class UploadsController {
+  constructor(private readonly prisma: PrismaService) {}
+
   @ApiBearerAuth()
   @ApiConsumes('multipart/form-data')
   @Post()
   @UseInterceptors(
     FileInterceptor('file', {
-      storage: diskStorage({
-        destination: UPLOAD_DIR,
-        filename: (_req, file, cb) => {
-          const unique = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-          cb(null, `${unique}${extname(file.originalname) || '.bin'}`);
-        },
-      }),
+      storage: memoryStorage(),
       limits: { fileSize: 100 * 1024 * 1024 },
     }),
   )
-  uploadFile(@UploadedFile() file: Express.Multer.File) {
+  async uploadFile(@UploadedFile() file: Express.Multer.File) {
     if (!file) {
       throw new BadRequestException('لم يتم إرفاق ملف');
     }
+    const unique = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
+    const filename = `${unique}${extname(file.originalname) || '.bin'}`;
+
+    await this.prisma.uploadedFile.create({
+      data: {
+        filename,
+        mimeType: file.mimetype || 'application/octet-stream',
+        data: new Uint8Array(file.buffer),
+      },
+    });
+
     const baseUrl = process.env.API_PUBLIC_URL || 'http://localhost:4000/api';
     return {
-      filename: file.filename,
-      url: `${baseUrl}/uploads/${file.filename}`,
+      filename,
+      url: `${baseUrl}/uploads/${filename}`,
       mimeType: file.mimetype,
     };
   }
 
   @Public()
   @Get(':filename')
-  serveFile(@Param('filename') filename: string, @Res() res: Response) {
+  async serveFile(@Param('filename') filename: string, @Res() res: Response) {
     const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '');
-    const filePath = join(UPLOAD_DIR, safeName);
-    if (!existsSync(filePath)) {
-      throw new NotFoundException('الملف غير موجود');
+    const record = await this.prisma.uploadedFile.findUnique({
+      where: { filename: safeName },
+    });
+
+    if (record) {
+      res.setHeader('Content-Type', record.mimeType);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      return res.send(Buffer.from(record.data));
     }
-    return res.sendFile(filePath);
+
+    const legacyPath = join(LEGACY_UPLOAD_DIR, safeName);
+    if (existsSync(legacyPath)) {
+      return res.sendFile(legacyPath);
+    }
+
+    throw new NotFoundException('الملف غير موجود');
   }
 }
 
