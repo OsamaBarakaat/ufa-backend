@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -32,7 +33,12 @@ export class CheckInsService {
     });
   }
 
-  async checkIn(identifier: string, actorId: string, notes?: string) {
+  async checkIn(
+    identifier: string,
+    actorId: string,
+    notes?: string,
+    restrictToCoachId?: string,
+  ) {
     const trainee = await this.prisma.trainee.findFirst({
       where: {
         OR: [
@@ -54,6 +60,13 @@ export class CheckInsService {
     if (!trainee) throw new NotFoundException('المتدرب غير موجود');
 
     const sub = trainee.subscriptions[0];
+    if (
+      restrictToCoachId &&
+      trainee.coachId !== restrictToCoachId &&
+      sub?.coachId !== restrictToCoachId
+    ) {
+      throw new ForbiddenException('يمكنك تسجيل حضور متدربينك فقط');
+    }
     if (!sub) {
       throw new BadRequestException('لا يوجد اشتراك نشط لهذا المتدرب');
     }
@@ -127,6 +140,7 @@ export class CheckInsService {
             fullName: true,
             phone: true,
             discipline: true,
+            coach: { select: { id: true, nameAr: true, nameEn: true } },
           },
         },
         subscription: {

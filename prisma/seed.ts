@@ -323,6 +323,25 @@ async function main() {
       leadCoachLabelEn: 'Coach Fatma Bebo',
       leadCoachLabelAr: 'كابتن فاطمة بيبو',
     },
+    {
+      slug: 'wrestling',
+      discipline: Discipline.WRESTLING,
+      priority: 7,
+      nameEn: 'Wrestling',
+      nameAr: 'مصارعة',
+      eyebrowEn: '07 — WRESTLING',
+      eyebrowAr: '07 — مصارعة',
+      taglineEn: 'Control. Takedowns. Mat Dominance.',
+      taglineAr: 'سيطرة. إسقاطات. هيمنة كاملة على البساط.',
+      shortDescriptionEn: 'Freestyle and MMA-adapted wrestling focused on takedowns and mat control.',
+      shortDescriptionAr: 'مصارعة حرة ومصارعة MMA للسيطرة على الإسقاطات والتحكم الأرضي.',
+      fullDescriptionEn: 'Freestyle and cage wrestling focused on explosive takedowns, clinch pressure, scramble defense, and top control.',
+      fullDescriptionAr: 'برنامج متخصص في المصارعة الحرة ومصارعة القفص يركز على الإسقاطات القوية، الضغط في الالتحام، والسيطرة الأرضية.',
+      imageUrl: '/images/wrestling.jpg',
+      leadCoachId: coachBySlug.get('hamza'),
+      leadCoachLabelEn: 'Coach Hamza El Qady',
+      leadCoachLabelAr: 'كابتن حمزة القاضي',
+    },
   ];
 
   for (const prog of programsData) {

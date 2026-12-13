@@ -1,7 +1,26 @@
-import { Body, Controller, Get, Module, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Module,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AdjustmentType } from '@prisma/client';
-import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 
@@ -18,6 +37,29 @@ class CreateStaffDto {
   @IsNumber()
   @Min(0)
   baseSalary!: number;
+}
+
+class UpdateStaffDto {
+  @IsOptional()
+  @IsString()
+  fullName?: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  jobTitle?: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  baseSalary?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }
 
 class CreateAdjustmentDto {
@@ -40,6 +82,29 @@ class CreateAdjustmentDto {
 
   @IsInt()
   year!: number;
+
+  @IsOptional()
+  @IsString()
+  recordedAt?: string;
+}
+
+class UpdateAdjustmentDto {
+  @IsOptional()
+  @IsEnum(AdjustmentType)
+  type?: AdjustmentType;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  amount?: number;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
+
+  @IsOptional()
+  @IsString()
+  recordedAt?: string;
 }
 
 @ApiTags('HR & Payroll')
@@ -52,9 +117,20 @@ export class HrController {
   @RequirePermissions('hr:manage')
   listStaff() {
     return this.prisma.staff.findMany({
-      include: { adjustments: { orderBy: { recordedAt: 'desc' }, take: 10 } },
+      include: { adjustments: { orderBy: { recordedAt: 'desc' }, take: 20 } },
       orderBy: { fullName: 'asc' },
     });
+  }
+
+  @Get('staff/:id')
+  @RequirePermissions('hr:manage')
+  async getStaff(@Param('id') id: string) {
+    const staff = await this.prisma.staff.findUnique({
+      where: { id },
+      include: { adjustments: { orderBy: { recordedAt: 'desc' } } },
+    });
+    if (!staff) throw new NotFoundException('الموظف غير موجود');
+    return staff;
   }
 
   @Post('staff')
@@ -63,10 +139,65 @@ export class HrController {
     return this.prisma.staff.create({ data: dto });
   }
 
+  @Patch('staff/:id')
+  @RequirePermissions('hr:manage')
+  updateStaff(@Param('id') id: string, @Body() dto: UpdateStaffDto) {
+    return this.prisma.staff.update({ where: { id }, data: dto });
+  }
+
+  @Delete('staff/:id')
+  @RequirePermissions('hr:manage')
+  async deleteStaff(@Param('id') id: string) {
+    await this.prisma.$transaction([
+      this.prisma.staffAdjustment.deleteMany({ where: { staffId: id } }),
+      this.prisma.staff.delete({ where: { id } }),
+    ]);
+    return { deleted: true, id };
+  }
+
   @Post('adjustments')
   @RequirePermissions('hr:manage')
   addAdjustment(@Body() dto: CreateAdjustmentDto) {
-    return this.prisma.staffAdjustment.create({ data: dto });
+    const recordedAt = dto.recordedAt ? new Date(dto.recordedAt) : new Date();
+    return this.prisma.staffAdjustment.create({
+      data: {
+        staffId: dto.staffId,
+        type: dto.type,
+        amount: dto.amount,
+        reason: dto.reason,
+        month: dto.month,
+        year: dto.year,
+        recordedAt,
+      },
+    });
+  }
+
+  @Patch('adjustments/:id')
+  @RequirePermissions('hr:manage')
+  updateAdjustment(@Param('id') id: string, @Body() dto: UpdateAdjustmentDto) {
+    const recordedAt = dto.recordedAt ? new Date(dto.recordedAt) : undefined;
+    return this.prisma.staffAdjustment.update({
+      where: { id },
+      data: {
+        ...(dto.type ? { type: dto.type } : {}),
+        ...(dto.amount !== undefined ? { amount: dto.amount } : {}),
+        ...(dto.reason !== undefined ? { reason: dto.reason } : {}),
+        ...(recordedAt
+          ? {
+              recordedAt,
+              month: recordedAt.getMonth() + 1,
+              year: recordedAt.getFullYear(),
+            }
+          : {}),
+      },
+    });
+  }
+
+  @Delete('adjustments/:id')
+  @RequirePermissions('hr:manage')
+  async deleteAdjustment(@Param('id') id: string) {
+    await this.prisma.staffAdjustment.delete({ where: { id } });
+    return { deleted: true, id };
   }
 
   @Get('payroll')

@@ -13,10 +13,18 @@ export function configureApp(app: INestApplication): void {
     }),
   );
 
-  const origins = (process.env.CORS_ORIGIN ?? 'http://localhost:3000,http://localhost:3001')
+  const envOrigins = (process.env.CORS_ORIGIN ?? 'http://localhost:3000,http://localhost:3001')
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
+
+  const origins = Array.from(
+    new Set([
+      ...envOrigins,
+      'https://ufa-website-liard.vercel.app',
+      'https://ufa-control-panel.vercel.app',
+    ]),
+  );
 
   app.enableCors({
     origin: origins,

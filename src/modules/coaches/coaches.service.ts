@@ -46,6 +46,7 @@ export class CoachesService {
       compensationType?: CoachCompensationType;
       commissionPercent?: number;
       monthlySalary?: number;
+      sessionRate?: number;
       showOnWebsite?: boolean;
       websiteOrder?: number;
       isFounder?: boolean;
@@ -69,6 +70,7 @@ export class CoachesService {
         compensationType: dto.compensationType ?? 'COMMISSION',
         commissionPercent: dto.commissionPercent ?? 50,
         monthlySalary: dto.monthlySalary ?? 0,
+        sessionRate: dto.sessionRate ?? 0,
         showOnWebsite: dto.showOnWebsite ?? true,
         websiteOrder: dto.websiteOrder ?? 0,
         isFounder: dto.isFounder ?? false,
@@ -106,6 +108,7 @@ export class CoachesService {
       compensationType: CoachCompensationType;
       commissionPercent: number;
       monthlySalary: number;
+      sessionRate: number;
       isActive: boolean;
       showOnWebsite: boolean;
       websiteOrder: number;
@@ -284,7 +287,7 @@ export class CoachesService {
     const coach = await this.prisma.coach.findUnique({ where: { id: coachId } });
     if (!coach) throw new NotFoundException('المدرب غير موجود');
 
-    const [payments, settlements] = await Promise.all([
+    const [payments, settlements, attendedSessionsCount] = await Promise.all([
       this.prisma.payment.findMany({
         where: {
           coachId,
@@ -305,23 +308,35 @@ export class CoachesService {
         orderBy: { settledAt: 'desc' },
         take: 10,
       }),
+      this.prisma.checkIn.count({
+        where: {
+          checkedInAt: { gte: from, lte: to },
+          OR: [
+            { subscription: { coachId } },
+            { trainee: { coachId } },
+          ],
+        },
+      }),
     ]);
 
     const totalCollected = payments.reduce(
       (sum, p) => sum + Number(p.amountPaid),
       0,
     );
-    const coachShareTotal = payments.reduce(
-      (sum, p) => sum + Number(p.coachCommissionAmount),
-      0,
-    );
-    const unsettledShareTotal = payments
-      .filter((p) => !p.settledAt)
-      .reduce((sum, p) => sum + Number(p.coachCommissionAmount), 0);
-    const academyShareTotal = payments.reduce(
-      (sum, p) => sum + Number(p.academyShareAmount),
-      0,
-    );
+    const sessionRate = Number(coach.sessionRate ?? 0);
+    const sessionsEarnings = attendedSessionsCount * sessionRate;
+    const isPerSession = coach.compensationType === 'PER_SESSION';
+    const coachShareTotal = isPerSession
+      ? sessionsEarnings
+      : payments.reduce((sum, p) => sum + Number(p.coachCommissionAmount), 0);
+    const unsettledShareTotal = isPerSession
+      ? sessionsEarnings
+      : payments
+          .filter((p) => !p.settledAt)
+          .reduce((sum, p) => sum + Number(p.coachCommissionAmount), 0);
+    const academyShareTotal = isPerSession
+      ? Math.max(0, totalCollected - sessionsEarnings)
+      : payments.reduce((sum, p) => sum + Number(p.academyShareAmount), 0);
 
     return {
       coach: {
@@ -332,6 +347,7 @@ export class CoachesService {
         compensationType: coach.compensationType,
         commissionPercent: Number(coach.commissionPercent),
         monthlySalary: Number(coach.monthlySalary),
+        sessionRate,
       },
       period: { from, to },
       summary: {
@@ -341,6 +357,9 @@ export class CoachesService {
         coachShareTotal,
         unsettledShareTotal,
         academyShareTotal,
+        attendedSessionsCount,
+        sessionRate,
+        sessionsEarnings,
       },
       settlements,
       payments: payments.map((p) => ({

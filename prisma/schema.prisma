@@ -109,6 +109,7 @@ enum CoachCompensationType {
   COMMISSION
   SALARY
   BOTH
+  PER_SESSION
 }
 
 model Coach {
@@ -121,6 +122,7 @@ model Coach {
   compensationType  CoachCompensationType @default(COMMISSION)
   commissionPercent Decimal               @default(50.00) @db.Decimal(5, 2)
   monthlySalary     Decimal               @default(0.00) @db.Decimal(10, 2)
+  sessionRate       Decimal               @default(0.00) @db.Decimal(10, 2)
   isActive          Boolean               @default(true)
 
   // Website CMS Fields

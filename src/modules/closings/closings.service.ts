@@ -155,32 +155,84 @@ export class ClosingsService {
     const threeDays = new Date(now);
     threeDays.setDate(threeDays.getDate() + 3);
 
-    const [daily, monthly, activeTrainees, expiringCount, newBookingsCount] =
-      await Promise.all([
-        this.getDailyClosing(),
-        this.getMonthlyClosing(),
-        this.prisma.trainee.count({ where: { isActive: true } }),
-        this.prisma.subscription.count({
-          where: {
-            status: 'ACTIVE',
-            OR: [
-              { expiresAt: { lte: threeDays } },
-              { remainingSessions: { lte: 2 } },
-            ],
-          },
-        }),
-        this.prisma.bookingRequest.count({ where: { status: 'NEW' } }),
-      ]);
+    const sevenDaysAgo = new Date(now);
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+    sevenDaysAgo.setHours(0, 0, 0, 0);
+
+    const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1, 0, 0, 0);
+
+    const [
+      daily,
+      monthly,
+      activeTrainees,
+      expiringCount,
+      newBookingsCount,
+      recentCheckIns,
+      recentTrainees,
+    ] = await Promise.all([
+      this.getDailyClosing(),
+      this.getMonthlyClosing(),
+      this.prisma.trainee.count({ where: { isActive: true } }),
+      this.prisma.subscription.count({
+        where: {
+          status: 'ACTIVE',
+          OR: [
+            { expiresAt: { lte: threeDays } },
+            { remainingSessions: { lte: 2 } },
+          ],
+        },
+      }),
+      this.prisma.bookingRequest.count({ where: { status: 'NEW' } }),
+      this.prisma.checkIn.findMany({
+        where: { checkedInAt: { gte: sevenDaysAgo } },
+        select: { checkedInAt: true },
+      }),
+      this.prisma.trainee.findMany({
+        where: { createdAt: { gte: sixMonthsAgo } },
+        select: { createdAt: true },
+      }),
+    ]);
+
+    const dailyCheckInsChart: Array<{ label: string; count: number }> = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - i);
+      const key = d.toISOString().slice(0, 10);
+      const count = recentCheckIns.filter(
+        (c) => c.checkedInAt.toISOString().slice(0, 10) === key,
+      ).length;
+      dailyCheckInsChart.push({
+        label: d.toLocaleDateString('ar-EG', { weekday: 'short' }),
+        count,
+      });
+    }
+
+    const monthlyTraineesChart: Array<{ label: string; count: number }> = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const m = d.getMonth();
+      const y = d.getFullYear();
+      const count = recentTrainees.filter(
+        (t) => t.createdAt.getMonth() === m && t.createdAt.getFullYear() === y,
+      ).length;
+      monthlyTraineesChart.push({
+        label: d.toLocaleDateString('ar-EG', { month: 'short' }),
+        count,
+      });
+    }
 
     return {
       todayRevenue: daily.totalCollected,
       todayByMethod: daily.byMethod,
       monthlyRevenue: monthly.grossRevenue,
+      monthlyExpenses: monthly.totalExpenses,
       monthlyNetProfit: monthly.trueNetProfit,
       activeTrainees,
       expiringSoonCount: expiringCount,
       newBookingsCount,
       topCoachesToday: daily.coachBreakdowns,
+      dailyCheckInsChart,
+      monthlyTraineesChart,
     };
   }
 }

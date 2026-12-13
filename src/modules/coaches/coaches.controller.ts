@@ -59,6 +59,11 @@ class CreateCoachDto {
   monthlySalary?: number;
 
   @IsOptional()
+  @IsNumber()
+  @Min(0)
+  sessionRate?: number;
+
+  @IsOptional()
   @IsBoolean()
   showOnWebsite?: boolean;
 
