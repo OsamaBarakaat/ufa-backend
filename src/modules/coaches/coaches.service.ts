@@ -437,6 +437,11 @@ export class CoachesService {
       ? activeTrack.compensationType
       : coach.compensationType;
     const isPerSession = compType === 'PER_SESSION';
+    const isSalaryOnly = compType === 'SALARY';
+    const isBoth = compType === 'BOTH';
+    const monthlySalary = Number(
+      activeTrack ? activeTrack.monthlySalary : coach.monthlySalary,
+    );
     const trackSessionsCount = activeTrack
       ? activeTrack.unsettledSessionsCount
       : coach.unsettledSessionsCount;
@@ -447,17 +452,33 @@ export class CoachesService {
       activeTrack ? activeTrack.sessionRate : coach.sessionRate ?? 0,
     );
     const sessionsEarnings = effectiveSessionsCount * sessionRate;
+    const paymentsCoachSum = payments.reduce(
+      (sum, p) => sum + Number(p.coachCommissionAmount),
+      0,
+    );
+    const paymentsUnsettledSum = payments
+      .filter((p) => !p.settledAt)
+      .reduce((sum, p) => sum + Number(p.coachCommissionAmount), 0);
+
     const coachShareTotal = isPerSession
       ? sessionsEarnings
-      : payments.reduce((sum, p) => sum + Number(p.coachCommissionAmount), 0);
+      : isSalaryOnly
+        ? monthlySalary
+        : isBoth
+          ? monthlySalary + paymentsCoachSum
+          : paymentsCoachSum;
     const unsettledShareTotal = isPerSession
       ? sessionsEarnings
-      : payments
-          .filter((p) => !p.settledAt)
-          .reduce((sum, p) => sum + Number(p.coachCommissionAmount), 0);
+      : isSalaryOnly
+        ? monthlySalary
+        : isBoth
+          ? monthlySalary + paymentsUnsettledSum
+          : paymentsUnsettledSum;
     const academyShareTotal = isPerSession
       ? Math.max(0, totalCollected - sessionsEarnings)
-      : payments.reduce((sum, p) => sum + Number(p.academyShareAmount), 0);
+      : isSalaryOnly
+        ? Math.max(0, totalCollected - monthlySalary)
+        : payments.reduce((sum, p) => sum + Number(p.academyShareAmount), 0);
 
     return {
       coach: {
@@ -720,10 +741,13 @@ export class CoachesService {
     });
 
     const compType = track ? track.compensationType : coach.compensationType;
-    const commissionTotal = unsettledPayments.reduce(
-      (s, p) => s + Number(p.coachCommissionAmount),
-      0,
-    );
+    const commissionTotal =
+      compType === 'SALARY' || compType === 'PER_SESSION'
+        ? 0
+        : unsettledPayments.reduce(
+            (s, p) => s + Number(p.coachCommissionAmount),
+            0,
+          );
     const salaryTotal =
       params.includeSalary &&
       compType !== 'COMMISSION' &&
