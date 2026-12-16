@@ -41,11 +41,14 @@ export class SubscriptionsService {
       ownershipType?: OwnershipType;
       coachId?: string;
       totalSessions: number;
-      durationDays: number;
+      durationDays?: number;
+      startDate?: string;
+      expiresAt?: string;
       packagePrice: number;
       discountAmount?: number;
       initialPaidAmount?: number;
       paymentMethod?: PaymentMethod;
+      notes?: string;
     },
     actorId: string,
   ) {
@@ -82,9 +85,17 @@ export class SubscriptionsService {
         ? Number(effectiveCoach.commissionPercent)
         : 0;
 
-    const startDate = new Date();
-    const expiresAt = new Date(startDate);
-    expiresAt.setDate(expiresAt.getDate() + dto.durationDays);
+    const startDate = dto.startDate ? new Date(dto.startDate) : new Date();
+    const expiresAt = dto.expiresAt
+      ? new Date(dto.expiresAt)
+      : (() => {
+          const d = new Date(startDate);
+          d.setDate(d.getDate() + (dto.durationDays ?? 30));
+          return d;
+        })();
+    if (expiresAt < startDate) {
+      throw new BadRequestException('تاريخ نهاية الاشتراك يجب أن يكون بعد أو يساوي تاريخ البداية');
+    }
 
     const result = await this.prisma.$transaction(async (tx) => {
       const subscription = await tx.subscription.create({
@@ -122,7 +133,7 @@ export class SubscriptionsService {
             coachCommissionAmount: coachShare,
             academyShareAmount: academyShare,
             recordedById: actorId,
-            notes: 'دفعة اشتراك مبدئية',
+            notes: dto.notes?.trim() || 'دفعة اشتراك مبدئية',
           },
         });
       }
@@ -250,6 +261,52 @@ export class SubscriptionsService {
         package: { select: { nameEn: true, nameAr: true } },
       },
       orderBy: { expiresAt: 'asc' },
+    });
+  }
+
+  /**
+   * Ended / Completed / Expired subscriptions where the trainee has no ACTIVE subscription
+   */
+  async getEndedSubscriptions(caller: AuthenticatedUser) {
+    const where: Record<string, unknown> = {
+      status: { in: [SubscriptionStatus.COMPLETED, SubscriptionStatus.EXPIRED] },
+      trainee: {
+        subscriptions: {
+          none: { status: SubscriptionStatus.ACTIVE },
+        },
+      },
+    };
+
+    if (caller.systemKey === 'COACH') {
+      if (!caller.coachId) throw new ForbiddenException();
+      where.coachId = caller.coachId;
+    }
+
+    const rows = await this.prisma.subscription.findMany({
+      where,
+      include: {
+        trainee: {
+          select: {
+            id: true,
+            code: true,
+            fullName: true,
+            phone: true,
+            whatsappPhone: true,
+            discipline: true,
+          },
+        },
+        coach: { select: { id: true, nameEn: true, nameAr: true } },
+        package: { select: { nameEn: true, nameAr: true } },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    // Deduplicate by traineeId so each trainee appears once (their most recently updated ended sub)
+    const seen = new Set<string>();
+    return rows.filter((r) => {
+      if (seen.has(r.traineeId)) return false;
+      seen.add(r.traineeId);
+      return true;
     });
   }
 }

@@ -22,6 +22,8 @@ const PERMISSIONS = [
   { code: 'hr:manage', module: 'HR', labelEn: 'Manage Staff & Payroll', labelAr: 'إدارة الموظفين والرواتب' },
   { code: 'bookings:read', module: 'BOOKINGS', labelEn: 'View Website Bookings', labelAr: 'عرض حجوزات الموقع' },
   { code: 'bookings:write', module: 'BOOKINGS', labelEn: 'Update Website Bookings', labelAr: 'تحديث حالة الحجوزات' },
+  { code: 'leads:read', module: 'LEADS', labelEn: 'View New Leads & Follow-ups', labelAr: 'عرض العملاء الجدد والمتابعات' },
+  { code: 'leads:write', module: 'LEADS', labelEn: 'Manage New Leads & Reminders', labelAr: 'إدارة العملاء الجدد والتذكيرات' },
   { code: 'cms:read', module: 'CMS', labelEn: 'View Website Content', labelAr: 'عرض محتوى الموقع' },
   { code: 'cms:write', module: 'CMS', labelEn: 'Edit Website Content', labelAr: 'تعديل محتوى الموقع' },
   { code: 'roles:manage', module: 'RBAC', labelEn: 'Manage Roles & Users', labelAr: 'إدارة الأدوار والصلاحيات' },
@@ -70,6 +72,8 @@ async function main() {
         'expenses:create',
         'bookings:read',
         'bookings:write',
+        'leads:read',
+        'leads:write',
       ],
     },
     {

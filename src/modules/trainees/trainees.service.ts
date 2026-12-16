@@ -4,7 +4,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Discipline, OwnershipType } from '@prisma/client';
+import {
+  Discipline,
+  OwnershipType,
+  PaymentMethod,
+  SubscriptionStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
 import { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
@@ -97,40 +102,196 @@ export class TraineesService {
       ownershipType: OwnershipType;
       coachId?: string;
       notes?: string;
+      subscription?: {
+        ownershipType?: OwnershipType;
+        coachId?: string;
+        totalSessions: number;
+        durationDays?: number;
+        startDate?: string;
+        expiresAt?: string;
+        packagePrice: number;
+        discountAmount?: number;
+        initialPaidAmount?: number;
+        paymentMethod?: PaymentMethod;
+        notes?: string;
+      };
     },
     actorId: string,
   ) {
+    const cleanPhone = dto.phone.trim();
+    const existingPhone = await this.prisma.trainee.findUnique({
+      where: { phone: cleanPhone },
+      select: { id: true, fullName: true },
+    });
+    if (existingPhone) {
+      throw new BadRequestException(
+        `رقم الهاتف مسجل بالفعل للمتدرب: ${existingPhone.fullName}`,
+      );
+    }
+
     if (dto.ownershipType === 'COACH_AFFILIATED' && !dto.coachId) {
       throw new BadRequestException('يجب اختيار المدرب للمتدرب التابع لمدرب');
     }
 
+    const subInput = dto.subscription;
+    let subOwnership: OwnershipType = dto.ownershipType;
+    let subCoachId: string | null = null;
+    let commissionPercent = 0;
+    let startDate = new Date();
+    let expiresAt = new Date();
+
+    if (subInput) {
+      subOwnership = subInput.ownershipType ?? dto.ownershipType;
+      subCoachId =
+        subOwnership === 'COACH_AFFILIATED'
+          ? subInput.coachId ?? dto.coachId ?? null
+          : null;
+      if (subOwnership === 'COACH_AFFILIATED' && !subCoachId) {
+        throw new BadRequestException('يجب اختيار الكابتن للاشتراك');
+      }
+
+      const subCoach = subCoachId
+        ? await this.prisma.coach.findUnique({ where: { id: subCoachId } })
+        : null;
+      commissionPercent =
+        subOwnership === 'COACH_AFFILIATED' &&
+        subCoach &&
+        subCoach.compensationType !== 'SALARY'
+          ? Number(subCoach.commissionPercent)
+          : 0;
+
+      startDate = subInput.startDate
+        ? new Date(subInput.startDate)
+        : new Date();
+      expiresAt = subInput.expiresAt
+        ? new Date(subInput.expiresAt)
+        : (() => {
+            const d = new Date(startDate);
+            d.setDate(d.getDate() + (subInput.durationDays ?? 30));
+            return d;
+          })();
+      if (expiresAt < startDate) {
+        throw new BadRequestException(
+          'تاريخ نهاية الاشتراك يجب أن يكون بعد أو يساوي تاريخ البداية',
+        );
+      }
+    }
+
     // Numeric-only 6-digit trainee code
     const code = String(Math.floor(100000 + Math.random() * 900000));
-    const trainee = await this.prisma.trainee.create({
-      data: {
-        code,
-        fullName: dto.fullName,
-        phone: dto.phone.trim(),
-        whatsappPhone: dto.whatsappPhone?.trim() || dto.phone.trim(),
-        discipline: dto.discipline,
-        ownershipType: dto.ownershipType,
-        coachId:
-          dto.ownershipType === 'COACH_AFFILIATED' ? dto.coachId : null,
-        notes: dto.notes,
-      },
-      include: {
-        coach: { select: { id: true, nameEn: true, nameAr: true } },
-      },
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const trainee = await tx.trainee.create({
+        data: {
+          code,
+          fullName: dto.fullName.trim(),
+          phone: cleanPhone,
+          whatsappPhone: dto.whatsappPhone?.trim() || cleanPhone,
+          discipline: dto.discipline,
+          ownershipType: dto.ownershipType,
+          coachId:
+            dto.ownershipType === 'COACH_AFFILIATED' ? dto.coachId : null,
+          notes: dto.notes?.trim() || null,
+        },
+        include: {
+          coach: { select: { id: true, nameEn: true, nameAr: true } },
+        },
+      });
+
+      let createdSubId: string | null = null;
+      if (subInput) {
+        const discount = subInput.discountAmount ?? 0;
+        const netTotal = Math.max(0, subInput.packagePrice - discount);
+        const initialPaid = Math.min(
+          netTotal,
+          Math.max(0, subInput.initialPaidAmount ?? 0),
+        );
+        const remainingBalance = Math.max(0, netTotal - initialPaid);
+
+        const subscription = await tx.subscription.create({
+          data: {
+            traineeId: trainee.id,
+            ownershipType: subOwnership,
+            coachId: subCoachId,
+            commissionPercent,
+            totalSessions: subInput.totalSessions,
+            remainingSessions: subInput.totalSessions,
+            startDate,
+            expiresAt,
+            status: SubscriptionStatus.ACTIVE,
+            packagePrice: subInput.packagePrice,
+            discountAmount: discount,
+            netTotal,
+            totalPaid: initialPaid,
+            remainingBalance,
+          },
+        });
+        createdSubId = subscription.id;
+
+        if (initialPaid > 0) {
+          const coachShare = Number(
+            ((initialPaid * commissionPercent) / 100).toFixed(2),
+          );
+          const academyShare = Number((initialPaid - coachShare).toFixed(2));
+          await tx.payment.create({
+            data: {
+              receiptNumber: `REC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+              subscriptionId: subscription.id,
+              coachId: subCoachId,
+              amountPaid: initialPaid,
+              paymentMethod: subInput.paymentMethod ?? PaymentMethod.CASH,
+              coachCommissionAmount: coachShare,
+              academyShareAmount: academyShare,
+              recordedById: actorId,
+              notes: subInput.notes?.trim() || 'دفعة اشتراك مبدئية',
+            },
+          });
+        }
+      }
+
+      const fullTrainee = await tx.trainee.findUnique({
+        where: { id: trainee.id },
+        include: {
+          coach: { select: { id: true, nameEn: true, nameAr: true } },
+          subscriptions: {
+            orderBy: { createdAt: 'desc' },
+            include: {
+              package: { select: { nameEn: true, nameAr: true } },
+              coach: { select: { id: true, nameEn: true, nameAr: true } },
+            },
+          },
+        },
+      });
+
+      return { trainee: fullTrainee ?? trainee, createdSubId };
     });
 
     await this.audit.log({
       userId: actorId,
       action: 'TRAINEE_CREATED',
       entityType: 'Trainee',
-      entityId: trainee.id,
-      metadata: { code: trainee.code, ownershipType: dto.ownershipType },
+      entityId: result.trainee.id,
+      metadata: {
+        code: result.trainee.code,
+        ownershipType: dto.ownershipType,
+        hasInitialSubscription: Boolean(subInput),
+      },
     });
 
-    return trainee;
+    if (result.createdSubId) {
+      await this.audit.log({
+        userId: actorId,
+        action: 'SUBSCRIPTION_CREATED',
+        entityType: 'Subscription',
+        entityId: result.createdSubId,
+        metadata: {
+          traineeId: result.trainee.id,
+          packagePrice: subInput?.packagePrice,
+          initialPaid: subInput?.initialPaidAmount,
+        },
+      });
+    }
+
+    return result.trainee;
   }
 }

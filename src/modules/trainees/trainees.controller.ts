@@ -1,13 +1,71 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Discipline, OwnershipType } from '@prisma/client';
-import { IsEnum, IsOptional, IsString } from 'class-validator';
+import { Discipline, OwnershipType, PaymentMethod } from '@prisma/client';
+import { Type } from 'class-transformer';
+import {
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 import { TraineesService } from './trainees.service';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import {
   AuthenticatedUser,
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
+
+class InitialSubscriptionDto {
+  @IsOptional()
+  @IsEnum(OwnershipType)
+  ownershipType?: OwnershipType;
+
+  @IsOptional()
+  @IsString()
+  coachId?: string;
+
+  @IsInt()
+  @Min(1)
+  totalSessions!: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  durationDays?: number;
+
+  @IsOptional()
+  @IsString()
+  startDate?: string;
+
+  @IsOptional()
+  @IsString()
+  expiresAt?: string;
+
+  @IsNumber()
+  @Min(0)
+  packagePrice!: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discountAmount?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  initialPaidAmount?: number;
+
+  @IsOptional()
+  @IsEnum(PaymentMethod)
+  paymentMethod?: PaymentMethod;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
 
 class CreateTraineeDto {
   @IsString()
@@ -33,6 +91,11 @@ class CreateTraineeDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => InitialSubscriptionDto)
+  subscription?: InitialSubscriptionDto;
 }
 
 @ApiTags('Trainees')

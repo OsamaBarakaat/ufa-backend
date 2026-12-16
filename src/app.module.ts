@@ -21,6 +21,7 @@ import { BookingsModule } from './modules/bookings/bookings.module';
 import { CmsModule } from './modules/cms/cms.module';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
+import { LeadsModule } from './modules/leads/leads.module';
 
 @Module({
   imports: [
@@ -41,6 +42,7 @@ import { UploadsModule } from './modules/uploads/uploads.module';
     CmsModule,
     AuditLogsModule,
     UploadsModule,
+    LeadsModule,
   ],
   controllers: [AppController],
   providers: [

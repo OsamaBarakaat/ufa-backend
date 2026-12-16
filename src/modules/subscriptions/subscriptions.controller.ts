@@ -60,9 +60,18 @@ class CreateSubscriptionDto {
   @Min(1)
   totalSessions!: number;
 
+  @IsOptional()
   @IsInt()
   @Min(1)
-  durationDays!: number;
+  durationDays?: number;
+
+  @IsOptional()
+  @IsString()
+  startDate?: string;
+
+  @IsOptional()
+  @IsString()
+  expiresAt?: string;
 
   @IsNumber()
   @Min(0)
@@ -81,6 +90,10 @@ class CreateSubscriptionDto {
   @IsOptional()
   @IsEnum(PaymentMethod)
   paymentMethod?: PaymentMethod;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
 }
 
 class FreezeDto {
@@ -145,5 +158,11 @@ export class SubscriptionsController {
   @RequirePermissions('trainees:read')
   getExpiringSoon(@CurrentUser() user: AuthenticatedUser) {
     return this.subscriptionsService.getExpiringSoon(user);
+  }
+
+  @Get('ended')
+  @RequirePermissions('trainees:read')
+  getEndedSubscriptions(@CurrentUser() user: AuthenticatedUser) {
+    return this.subscriptionsService.getEndedSubscriptions(user);
   }
 }
