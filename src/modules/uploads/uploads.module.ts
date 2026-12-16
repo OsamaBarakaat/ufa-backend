@@ -24,6 +24,10 @@ const LEGACY_UPLOAD_DIR = process.env.VERCEL
   ? join(tmpdir(), 'uploads')
   : join(process.cwd(), 'uploads');
 
+const MAX_UPLOAD_BYTES = 4.5 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 4 * 1024 * 1024;
+const ALLOWED_VIDEO_MIMES = ['video/mp4', 'video/webm', 'video/quicktime'];
+
 @ApiTags('Uploads')
 @Controller('uploads')
 export class UploadsController {
@@ -35,13 +39,27 @@ export class UploadsController {
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),
-      limits: { fileSize: 100 * 1024 * 1024 },
+      limits: { fileSize: MAX_UPLOAD_BYTES },
     }),
   )
   async uploadFile(@UploadedFile() file: Express.Multer.File) {
     if (!file) {
       throw new BadRequestException('لم يتم إرفاق ملف');
     }
+
+    if (file.mimetype?.startsWith('video/')) {
+      if (!ALLOWED_VIDEO_MIMES.includes(file.mimetype)) {
+        throw new BadRequestException(
+          'صيغة الفيديو غير مدعومة. الصيغ المسموحة: MP4, WEBM, MOV',
+        );
+      }
+      if (file.size > MAX_VIDEO_BYTES) {
+        throw new BadRequestException(
+          'حجم الفيديو يتجاوز الحد الأقصى للسيرفر (4 ميجابايت)',
+        );
+      }
+    }
+
     const unique = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
     const filename = `${unique}${extname(file.originalname) || '.bin'}`;
 
@@ -53,10 +71,9 @@ export class UploadsController {
       },
     });
 
-    const baseUrl = process.env.API_PUBLIC_URL || 'http://localhost:4000/api';
     return {
       filename,
-      url: `${baseUrl}/uploads/${filename}`,
+      url: `/uploads/${filename}`,
       mimeType: file.mimetype,
     };
   }
