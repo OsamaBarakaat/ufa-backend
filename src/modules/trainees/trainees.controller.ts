@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Discipline, OwnershipType, PaymentMethod } from '@prisma/client';
 import { Type } from 'class-transformer';
@@ -101,9 +101,39 @@ class CreateTraineeDto {
   notes?: string;
 
   @IsOptional()
+  @IsString()
+  healthNotes?: string;
+
+  @IsOptional()
   @ValidateNested()
   @Type(() => InitialSubscriptionDto)
   subscription?: InitialSubscriptionDto;
+}
+
+class UpdateTraineeDto {
+  @IsOptional()
+  @IsString()
+  fullName?: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  whatsappPhone?: string | null;
+
+  @IsOptional()
+  @IsEnum(Discipline)
+  discipline?: Discipline;
+
+  @IsOptional()
+  @IsString()
+  notes?: string | null;
+
+  @IsOptional()
+  @IsString()
+  healthNotes?: string | null;
 }
 
 @ApiTags('Trainees')
@@ -128,5 +158,15 @@ export class TraineesController {
   @RequirePermissions('trainees:write')
   create(@Body() dto: CreateTraineeDto, @CurrentUser() user: AuthenticatedUser) {
     return this.traineesService.create(dto, user.id);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('trainees:write')
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateTraineeDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.traineesService.update(id, dto, user.id);
   }
 }

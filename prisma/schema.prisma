@@ -264,6 +264,7 @@ model Trainee {
   coachId       String?
   coach         Coach?        @relation(fields: [coachId], references: [id])
   notes         String?
+  healthNotes   String?       @db.Text
   isActive      Boolean       @default(true)
 
   subscriptions Subscription[]

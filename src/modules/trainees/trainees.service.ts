@@ -102,6 +102,7 @@ export class TraineesService {
       ownershipType: OwnershipType;
       coachId?: string;
       notes?: string;
+      healthNotes?: string;
       subscription?: {
         ownershipType?: OwnershipType;
         coachId?: string;
@@ -209,6 +210,7 @@ export class TraineesService {
           coachId:
             dto.ownershipType === 'COACH_AFFILIATED' ? dto.coachId : null,
           notes: dto.notes?.trim() || null,
+          healthNotes: dto.healthNotes?.trim() || null,
         },
         include: {
           coach: { select: { id: true, nameEn: true, nameAr: true } },
@@ -312,5 +314,73 @@ export class TraineesService {
     }
 
     return result.trainee;
+  }
+
+  async update(
+    id: string,
+    dto: {
+      fullName?: string;
+      phone?: string;
+      whatsappPhone?: string | null;
+      discipline?: Discipline;
+      notes?: string | null;
+      healthNotes?: string | null;
+    },
+    actorId: string,
+  ) {
+    const existing = await this.prisma.trainee.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('المتدرب غير موجود');
+
+    if (dto.phone !== undefined) {
+      const cleanPhone = dto.phone.trim();
+      const dup = await this.prisma.trainee.findFirst({
+        where: { phone: cleanPhone, id: { not: id } },
+      });
+      if (dup) {
+        throw new BadRequestException(
+          `رقم الهاتف مسجل بالفعل للمتدرب: ${dup.fullName}`,
+        );
+      }
+    }
+
+    const updated = await this.prisma.trainee.update({
+      where: { id },
+      data: {
+        ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
+        ...(dto.phone !== undefined ? { phone: dto.phone.trim() } : {}),
+        ...(dto.whatsappPhone !== undefined
+          ? { whatsappPhone: dto.whatsappPhone?.trim() || null }
+          : {}),
+        ...(dto.discipline !== undefined ? { discipline: dto.discipline } : {}),
+        ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
+        ...(dto.healthNotes !== undefined
+          ? { healthNotes: dto.healthNotes?.trim() || null }
+          : {}),
+      },
+      include: {
+        coach: { select: { id: true, nameEn: true, nameAr: true } },
+        subscriptions: {
+          orderBy: { createdAt: 'desc' },
+          include: {
+            package: { select: { nameEn: true, nameAr: true } },
+            coach: { select: { id: true, nameEn: true, nameAr: true } },
+            coachTrack: { select: { id: true, nameAr: true, nameEn: true } },
+          },
+        },
+      },
+    });
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'TRAINEE_UPDATED',
+      entityType: 'Trainee',
+      entityId: id,
+      metadata: {
+        fullName: updated.fullName,
+        hasHealthNotes: Boolean(updated.healthNotes),
+      },
+    });
+
+    return updated;
   }
 }
