@@ -381,10 +381,12 @@ export class CoachesService {
     });
     if (!coach) throw new NotFoundException('المدرب غير موجود');
 
-    const activeTrack = trackId
-      ? coach.tracks.find((t) => t.id === trackId)
-      : undefined;
-    if (trackId && !activeTrack) {
+    const isBaseOnly = trackId === 'base';
+    const activeTrack =
+      trackId && !isBaseOnly
+        ? coach.tracks.find((t) => t.id === trackId)
+        : undefined;
+    if (trackId && !isBaseOnly && !activeTrack) {
       throw new NotFoundException('البرنامج / الحساب غير موجود لهذا المدرب');
     }
 
@@ -392,7 +394,11 @@ export class CoachesService {
       this.prisma.payment.findMany({
         where: {
           coachId,
-          ...(trackId ? { coachTrackId: trackId } : {}),
+          ...(isBaseOnly
+            ? { coachTrackId: null }
+            : trackId
+              ? { coachTrackId: trackId }
+              : {}),
           paidAt: { gte: from, lte: to },
         },
         include: {
@@ -409,7 +415,11 @@ export class CoachesService {
       this.prisma.coachSettlement.findMany({
         where: {
           coachId,
-          ...(trackId ? { coachTrackId: trackId } : {}),
+          ...(isBaseOnly
+            ? { coachTrackId: null }
+            : trackId
+              ? { coachTrackId: trackId }
+              : {}),
         },
         orderBy: { settledAt: 'desc' },
         take: 10,
@@ -417,14 +427,16 @@ export class CoachesService {
       this.prisma.checkIn.count({
         where: {
           checkedInAt: { gte: from, lte: to },
-          ...(trackId
-            ? { subscription: { coachId, coachTrackId: trackId } }
-            : {
-                OR: [
-                  { subscription: { coachId } },
-                  { trainee: { coachId } },
-                ],
-              }),
+          ...(isBaseOnly
+            ? { subscription: { coachId, coachTrackId: null } }
+            : trackId
+              ? { subscription: { coachId, coachTrackId: trackId } }
+              : {
+                  OR: [
+                    { subscription: { coachId } },
+                    { trainee: { coachId } },
+                  ],
+                }),
         },
       }),
     ]);
@@ -722,19 +734,25 @@ export class CoachesService {
     const coach = await this.prisma.coach.findUnique({ where: { id: coachId } });
     if (!coach) throw new NotFoundException('المدرب غير موجود');
 
-    const track = params.trackId
-      ? await this.prisma.coachTrack.findFirst({
-          where: { id: params.trackId, coachId },
-        })
-      : null;
-    if (params.trackId && !track) {
+    const isBaseOnly = params.trackId === 'base';
+    const track =
+      params.trackId && !isBaseOnly
+        ? await this.prisma.coachTrack.findFirst({
+            where: { id: params.trackId, coachId },
+          })
+        : null;
+    if (params.trackId && !isBaseOnly && !track) {
       throw new NotFoundException('البرنامج غير موجود لهذا المدرب');
     }
 
     const unsettledPayments = await this.prisma.payment.findMany({
       where: {
         coachId,
-        ...(params.trackId ? { coachTrackId: params.trackId } : {}),
+        ...(isBaseOnly
+          ? { coachTrackId: null }
+          : params.trackId
+            ? { coachTrackId: params.trackId }
+            : {}),
         settledAt: null,
         paidAt: { lte: params.to },
       },
@@ -779,7 +797,7 @@ export class CoachesService {
       const created = await tx.coachSettlement.create({
         data: {
           coachId,
-          coachTrackId: params.trackId ?? null,
+          coachTrackId: isBaseOnly ? null : params.trackId ?? null,
           commissionTotal,
           salaryTotal,
           totalPaidToCoach,
