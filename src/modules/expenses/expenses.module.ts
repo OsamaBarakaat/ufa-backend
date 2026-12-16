@@ -8,12 +8,17 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { ExpenseCategory, PaymentMethod } from '@prisma/client';
+import { ExpenseCategory, PaymentMethod, Prisma } from '@prisma/client';
 import { IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
+import {
+  buildPaginatedResult,
+  parsePagination,
+} from '../../common/utils/pagination.util';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import {
   AuthenticatedUser,
@@ -74,10 +79,39 @@ export class ExpensesController {
 
   @Get()
   @RequirePermissions('expenses:read')
-  list() {
-    return this.prisma.expense.findMany({
-      orderBy: { incurredAt: 'desc' },
-    });
+  async list(
+    @Query('q') q?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    const where: Prisma.ExpenseWhereInput = q?.trim()
+      ? {
+          OR: [
+            { title: { contains: q.trim(), mode: 'insensitive' } },
+            { notes: { contains: q.trim(), mode: 'insensitive' } },
+          ],
+        }
+      : {};
+
+    const pagination = parsePagination(page, pageSize);
+    if (!pagination) {
+      return this.prisma.expense.findMany({
+        where,
+        orderBy: { incurredAt: 'desc' },
+      });
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.expense.findMany({
+        where,
+        orderBy: { incurredAt: 'desc' },
+        skip: pagination.skip,
+        take: pagination.take,
+      }),
+      this.prisma.expense.count({ where }),
+    ]);
+
+    return buildPaginatedResult(items, total, pagination);
   }
 
   @Post()

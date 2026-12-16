@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { OwnershipType, PaymentMethod } from '@prisma/client';
 import {
@@ -10,6 +10,7 @@ import {
   Min,
 } from 'class-validator';
 import { SubscriptionsService } from './subscriptions.service';
+import { parsePagination } from '../../common/utils/pagination.util';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import {
   AuthenticatedUser,
@@ -160,13 +161,31 @@ export class SubscriptionsController {
 
   @Get('expiring-soon')
   @RequirePermissions('trainees:read')
-  getExpiringSoon(@CurrentUser() user: AuthenticatedUser) {
-    return this.subscriptionsService.getExpiringSoon(user);
+  getExpiringSoon(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('q') q?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.subscriptionsService.getExpiringSoon(
+      user,
+      q,
+      parsePagination(page, pageSize),
+    );
   }
 
   @Get('ended')
   @RequirePermissions('trainees:read')
-  getEndedSubscriptions(@CurrentUser() user: AuthenticatedUser) {
-    return this.subscriptionsService.getEndedSubscriptions(user);
+  getEndedSubscriptions(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('q') q?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.subscriptionsService.getEndedSubscriptions(
+      user,
+      q,
+      parsePagination(page, pageSize),
+    );
   }
 }

@@ -11,7 +11,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { AdjustmentType } from '@prisma/client';
+import { AdjustmentType, Prisma } from '@prisma/client';
 import {
   IsBoolean,
   IsEnum,
@@ -23,6 +23,10 @@ import {
 } from 'class-validator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import {
+  buildPaginatedResult,
+  parsePagination,
+} from '../../common/utils/pagination.util';
 
 class CreateStaffDto {
   @IsString()
@@ -202,19 +206,43 @@ export class HrController {
 
   @Get('payroll')
   @RequirePermissions('hr:manage')
-  async getPayroll(@Query('month') monthStr?: string, @Query('year') yearStr?: string) {
+  async getPayroll(
+    @Query('month') monthStr?: string,
+    @Query('year') yearStr?: string,
+    @Query('q') q?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
     const now = new Date();
     const month = monthStr ? Number(monthStr) : now.getMonth() + 1;
     const year = yearStr ? Number(yearStr) : now.getFullYear();
 
-    const staff = await this.prisma.staff.findMany({
-      where: { isActive: true },
-      include: {
-        adjustments: { where: { month, year } },
-      },
-    });
+    const where: Prisma.StaffWhereInput = {
+      isActive: true,
+      ...(q?.trim()
+        ? {
+            OR: [
+              { fullName: { contains: q.trim(), mode: 'insensitive' } },
+              { jobTitle: { contains: q.trim(), mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
 
-    return staff.map((s) => {
+    const pagination = parsePagination(page, pageSize);
+    const [staff, total] = await Promise.all([
+      this.prisma.staff.findMany({
+        where,
+        include: {
+          adjustments: { where: { month, year } },
+        },
+        orderBy: { createdAt: 'desc' },
+        ...(pagination ? { skip: pagination.skip, take: pagination.take } : {}),
+      }),
+      pagination ? this.prisma.staff.count({ where }) : Promise.resolve(0),
+    ]);
+
+    const rows = staff.map((s) => {
       const advances = s.adjustments
         .filter((a) => a.type === 'ADVANCE')
         .reduce((acc, a) => acc + Number(a.amount), 0);
@@ -236,6 +264,9 @@ export class HrController {
         netPayable: base + bonuses - advances - deductions,
       };
     });
+
+    if (!pagination) return rows;
+    return buildPaginatedResult(rows, total, pagination);
   }
 }
 

@@ -2,6 +2,10 @@ import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { Discipline, LeadSource, LeadStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
+import {
+  buildPaginatedResult,
+  PaginationParams,
+} from '../../common/utils/pagination.util';
 
 export interface CreateLeadInput {
   fullName: string;
@@ -108,6 +112,7 @@ export class LeadsService implements OnModuleInit {
     source?: LeadSource;
     search?: string;
     dueOnly?: boolean;
+    pagination?: PaginationParams | null;
   }) {
     const where: Prisma.LeadWhereInput = {};
 
@@ -135,11 +140,26 @@ export class LeadsService implements OnModuleInit {
       };
     }
 
-    return this.prisma.lead.findMany({
-      where,
-      include: LEAD_INCLUDE,
-      orderBy: [{ followUpAt: 'asc' }, { createdAt: 'desc' }],
-    });
+    if (!params.pagination) {
+      return this.prisma.lead.findMany({
+        where,
+        include: LEAD_INCLUDE,
+        orderBy: [{ followUpAt: 'asc' }, { createdAt: 'desc' }],
+      });
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.lead.findMany({
+        where,
+        include: LEAD_INCLUDE,
+        orderBy: [{ followUpAt: 'asc' }, { createdAt: 'desc' }],
+        skip: params.pagination.skip,
+        take: params.pagination.take,
+      }),
+      this.prisma.lead.count({ where }),
+    ]);
+
+    return buildPaginatedResult(items, total, params.pagination);
   }
 
   async stats() {

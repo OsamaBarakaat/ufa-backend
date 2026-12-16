@@ -23,6 +23,7 @@ import {
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
 import { LeadsService } from './leads.service';
+import { parsePagination } from '../../common/utils/pagination.util';
 
 class CreateLeadDto {
   @IsString()
@@ -137,12 +138,15 @@ export class LeadsController {
     @Query('source') source?: LeadSource,
     @Query('search') search?: string,
     @Query('dueOnly') dueOnly?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
   ) {
     return this.leadsService.list({
       status,
       source,
       search,
       dueOnly: dueOnly === 'true',
+      pagination: parsePagination(page, pageSize),
     });
   }
 

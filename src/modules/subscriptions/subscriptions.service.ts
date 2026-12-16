@@ -8,6 +8,10 @@ import { PaymentMethod, OwnershipType, SubscriptionStatus } from '@prisma/client
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
 import { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
+import {
+  buildPaginatedResult,
+  PaginationParams,
+} from '../../common/utils/pagination.util';
 
 @Injectable()
 export class SubscriptionsService {
@@ -243,63 +247,119 @@ export class SubscriptionsService {
   /**
    * Expiring Soon: <= 3 days remaining OR <= 2 sessions remaining
    */
-  async getExpiringSoon(caller: AuthenticatedUser) {
+  async getExpiringSoon(
+    caller: AuthenticatedUser,
+    query?: string,
+    pagination?: PaginationParams | null,
+  ) {
     const threeDaysFromNow = new Date();
     threeDaysFromNow.setDate(threeDaysFromNow.getDate() + 3);
 
-    const where: Record<string, unknown> = {
-      status: 'ACTIVE',
-      OR: [
-        { expiresAt: { lte: threeDaysFromNow } },
-        { remainingSessions: { lte: 2 } },
-      ],
-    };
+    const andConditions: Record<string, unknown>[] = [
+      { status: 'ACTIVE' },
+      {
+        OR: [
+          { expiresAt: { lte: threeDaysFromNow } },
+          { remainingSessions: { lte: 2 } },
+        ],
+      },
+    ];
 
     if (caller.systemKey === 'COACH') {
       if (!caller.coachId) throw new ForbiddenException();
-      where.coachId = caller.coachId;
+      andConditions.push({ coachId: caller.coachId });
     }
 
-    return this.prisma.subscription.findMany({
-      where,
-      include: {
+    if (query?.trim()) {
+      const q = query.trim();
+      andConditions.push({
         trainee: {
-          select: {
-            id: true,
-            code: true,
-            fullName: true,
-            phone: true,
-            whatsappPhone: true,
-            discipline: true,
-          },
+          OR: [
+            { fullName: { contains: q, mode: 'insensitive' } },
+            { phone: { contains: q } },
+            { whatsappPhone: { contains: q } },
+          ],
         },
-        coach: { select: { id: true, nameEn: true, nameAr: true } },
-        package: { select: { nameEn: true, nameAr: true } },
+      });
+    }
+
+    const where = { AND: andConditions };
+    const include = {
+      trainee: {
+        select: {
+          id: true,
+          code: true,
+          fullName: true,
+          phone: true,
+          whatsappPhone: true,
+          discipline: true,
+        },
       },
-      orderBy: { expiresAt: 'asc' },
-    });
+      coach: { select: { id: true, nameEn: true, nameAr: true } },
+      package: { select: { nameEn: true, nameAr: true } },
+    };
+
+    if (!pagination) {
+      return this.prisma.subscription.findMany({
+        where,
+        include,
+        orderBy: { expiresAt: 'asc' },
+      });
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.subscription.findMany({
+        where,
+        include,
+        orderBy: { expiresAt: 'asc' },
+        skip: pagination.skip,
+        take: pagination.take,
+      }),
+      this.prisma.subscription.count({ where }),
+    ]);
+
+    return buildPaginatedResult(items, total, pagination);
   }
 
   /**
    * Ended / Completed / Expired subscriptions where the trainee has no ACTIVE subscription
    */
-  async getEndedSubscriptions(caller: AuthenticatedUser) {
-    const where: Record<string, unknown> = {
-      status: { in: [SubscriptionStatus.COMPLETED, SubscriptionStatus.EXPIRED] },
-      trainee: {
-        subscriptions: {
-          none: { status: SubscriptionStatus.ACTIVE },
+  async getEndedSubscriptions(
+    caller: AuthenticatedUser,
+    query?: string,
+    pagination?: PaginationParams | null,
+  ) {
+    const andConditions: Record<string, unknown>[] = [
+      { status: { in: [SubscriptionStatus.COMPLETED, SubscriptionStatus.EXPIRED] } },
+      {
+        trainee: {
+          subscriptions: {
+            none: { status: SubscriptionStatus.ACTIVE },
+          },
         },
       },
-    };
+    ];
 
     if (caller.systemKey === 'COACH') {
       if (!caller.coachId) throw new ForbiddenException();
-      where.coachId = caller.coachId;
+      andConditions.push({ coachId: caller.coachId });
+    }
+
+    if (query?.trim()) {
+      const q = query.trim();
+      andConditions.push({
+        trainee: {
+          OR: [
+            { fullName: { contains: q, mode: 'insensitive' } },
+            { phone: { contains: q } },
+            { whatsappPhone: { contains: q } },
+          ],
+        },
+      });
     }
 
     const rows = await this.prisma.subscription.findMany({
-      where,
+      where: { AND: andConditions },
       include: {
         trainee: {
           select: {
@@ -319,10 +379,14 @@ export class SubscriptionsService {
 
     // Deduplicate by traineeId so each trainee appears once (their most recently updated ended sub)
     const seen = new Set<string>();
-    return rows.filter((r) => {
+    const deduped = rows.filter((r) => {
       if (seen.has(r.traineeId)) return false;
       seen.add(r.traineeId);
       return true;
     });
+
+    if (!pagination) return deduped;
+    const sliced = deduped.slice(pagination.skip, pagination.skip + pagination.take);
+    return buildPaginatedResult(sliced, deduped.length, pagination);
   }
 }

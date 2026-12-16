@@ -9,6 +9,10 @@ import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
 import { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
+import {
+  buildPaginatedResult,
+  PaginationParams,
+} from '../../common/utils/pagination.util';
 
 @Injectable()
 export class CoachesService {
@@ -17,15 +21,43 @@ export class CoachesService {
     private readonly audit: AuditService,
   ) {}
 
-  findAll() {
-    return this.prisma.coach.findMany({
-      orderBy: [{ websiteOrder: 'asc' }, { nameEn: 'asc' }],
-      include: {
-        _count: { select: { trainees: true, subscriptions: true } },
-        user: { select: { id: true, email: true, isActive: true } },
-        tracks: { orderBy: { createdAt: 'asc' } },
-      },
-    });
+  async findAll(query?: string, pagination?: PaginationParams | null) {
+    const where: Prisma.CoachWhereInput = query?.trim()
+      ? {
+          OR: [
+            { nameAr: { contains: query.trim(), mode: 'insensitive' } },
+            { nameEn: { contains: query.trim(), mode: 'insensitive' } },
+            { phone: { contains: query.trim() } },
+          ],
+        }
+      : {};
+
+    const include = {
+      _count: { select: { trainees: true, subscriptions: true } },
+      user: { select: { id: true, email: true, isActive: true } },
+      tracks: { orderBy: { createdAt: 'asc' as const } },
+    };
+
+    if (!pagination) {
+      return this.prisma.coach.findMany({
+        where,
+        orderBy: [{ websiteOrder: 'asc' }, { nameEn: 'asc' }],
+        include,
+      });
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.coach.findMany({
+        where,
+        orderBy: [{ websiteOrder: 'asc' }, { nameEn: 'asc' }],
+        include,
+        skip: pagination.skip,
+        take: pagination.take,
+      }),
+      this.prisma.coach.count({ where }),
+    ]);
+
+    return buildPaginatedResult(items, total, pagination);
   }
 
   async findOne(id: string) {

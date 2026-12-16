@@ -12,6 +12,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { TraineesService } from './trainees.service';
+import { parsePagination } from '../../common/utils/pagination.util';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import {
   AuthenticatedUser,
@@ -144,8 +145,19 @@ export class TraineesController {
 
   @Get()
   @RequirePermissions('trainees:read')
-  findAll(@Query('q') q: string | undefined, @CurrentUser() user: AuthenticatedUser) {
-    return this.traineesService.findAll(q, user);
+  findAll(
+    @Query('q') q: string | undefined,
+    @Query('status') status: string | undefined,
+    @Query('page') page: string | undefined,
+    @Query('pageSize') pageSize: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.traineesService.findAll(
+      q,
+      user,
+      status,
+      parsePagination(page, pageSize),
+    );
   }
 
   @Get(':id')

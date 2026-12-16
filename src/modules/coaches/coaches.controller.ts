@@ -22,6 +22,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { CoachesService } from './coaches.service';
+import { parsePagination } from '../../common/utils/pagination.util';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import {
   AuthenticatedUser,
@@ -228,8 +229,12 @@ export class CoachesController {
 
   @Get()
   @RequirePermissions('coaches:read')
-  findAll() {
-    return this.coachesService.findAll();
+  findAll(
+    @Query('q') q?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.coachesService.findAll(q, parsePagination(page, pageSize));
   }
 
   @Get(':id')

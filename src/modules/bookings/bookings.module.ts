@@ -1,8 +1,12 @@
-import { Body, Controller, Get, Module, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Module, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { BookingMode, BookingStatus } from '@prisma/client';
+import { BookingMode, BookingStatus, Prisma } from '@prisma/client';
 import { IsEnum, IsOptional, IsString } from 'class-validator';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  buildPaginatedResult,
+  parsePagination,
+} from '../../common/utils/pagination.util';
 import {
   Public,
   RequirePermissions,
@@ -63,13 +67,51 @@ export class BookingsController {
   @ApiBearerAuth()
   @Get()
   @RequirePermissions('bookings:read')
-  list() {
-    return this.prisma.bookingRequest.findMany({
-      include: {
-        program: { select: { id: true, nameEn: true, nameAr: true, slug: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+  async list(
+    @Query('q') q?: string,
+    @Query('status') status?: BookingStatus,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    const where: Prisma.BookingRequestWhereInput = {
+      ...(status ? { status } : {}),
+      ...(q?.trim()
+        ? {
+            OR: [
+              { athleteName: { contains: q.trim(), mode: 'insensitive' } },
+              { phone: { contains: q.trim() } },
+              { programLabel: { contains: q.trim(), mode: 'insensitive' } },
+              { notes: { contains: q.trim(), mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const include = {
+      program: { select: { id: true, nameEn: true, nameAr: true, slug: true } },
+    };
+
+    const pagination = parsePagination(page, pageSize);
+    if (!pagination) {
+      return this.prisma.bookingRequest.findMany({
+        where,
+        include,
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.bookingRequest.findMany({
+        where,
+        include,
+        orderBy: { createdAt: 'desc' },
+        skip: pagination.skip,
+        take: pagination.take,
+      }),
+      this.prisma.bookingRequest.count({ where }),
+    ]);
+
+    return buildPaginatedResult(items, total, pagination);
   }
 
   @ApiBearerAuth()
