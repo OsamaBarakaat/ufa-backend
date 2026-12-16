@@ -56,6 +56,7 @@ export class PaymentsService {
           receiptNumber: `REC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
           subscriptionId: sub.id,
           coachId: sub.coachId,
+          coachTrackId: sub.coachTrackId,
           amountPaid: dto.amountPaid,
           paymentMethod: dto.paymentMethod,
           coachCommissionAmount,

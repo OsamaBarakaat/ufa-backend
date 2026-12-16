@@ -56,6 +56,10 @@ class CreateSubscriptionDto {
   @IsString()
   coachId?: string;
 
+  @IsOptional()
+  @IsString()
+  coachTrackId?: string;
+
   @IsInt()
   @Min(1)
   totalSessions!: number;

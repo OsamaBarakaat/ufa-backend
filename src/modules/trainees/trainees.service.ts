@@ -55,11 +55,11 @@ export class TraineesService {
           include: {
             package: { select: { nameEn: true, nameAr: true } },
             coach: { select: { id: true, nameEn: true, nameAr: true } },
+            coachTrack: { select: { id: true, nameAr: true, nameEn: true } },
           },
         },
       },
       orderBy: { createdAt: 'desc' },
-      take: 100,
     });
   }
 
@@ -105,6 +105,7 @@ export class TraineesService {
       subscription?: {
         ownershipType?: OwnershipType;
         coachId?: string;
+        coachTrackId?: string;
         totalSessions: number;
         durationDays?: number;
         startDate?: string;
@@ -136,6 +137,7 @@ export class TraineesService {
     const subInput = dto.subscription;
     let subOwnership: OwnershipType = dto.ownershipType;
     let subCoachId: string | null = null;
+    let subTrackId: string | null = null;
     let commissionPercent = 0;
     let startDate = new Date();
     let expiresAt = new Date();
@@ -153,11 +155,26 @@ export class TraineesService {
       const subCoach = subCoachId
         ? await this.prisma.coach.findUnique({ where: { id: subCoachId } })
         : null;
+      const subTrack =
+        subOwnership === 'COACH_AFFILIATED' && subInput.coachTrackId
+          ? await this.prisma.coachTrack.findFirst({
+              where: { id: subInput.coachTrackId, coachId: subCoachId ?? undefined },
+            })
+          : null;
+      subTrackId = subTrack?.id ?? null;
+
+      const compType = subTrack
+        ? subTrack.compensationType
+        : subCoach?.compensationType;
+      const rawCommission = subTrack
+        ? Number(subTrack.commissionPercent)
+        : Number(subCoach?.commissionPercent ?? 0);
       commissionPercent =
         subOwnership === 'COACH_AFFILIATED' &&
         subCoach &&
-        subCoach.compensationType !== 'SALARY'
-          ? Number(subCoach.commissionPercent)
+        compType !== 'SALARY' &&
+        compType !== 'PER_SESSION'
+          ? rawCommission
           : 0;
 
       startDate = subInput.startDate
@@ -213,6 +230,7 @@ export class TraineesService {
             traineeId: trainee.id,
             ownershipType: subOwnership,
             coachId: subCoachId,
+            coachTrackId: subTrackId,
             commissionPercent,
             totalSessions: subInput.totalSessions,
             remainingSessions: subInput.totalSessions,
@@ -238,6 +256,7 @@ export class TraineesService {
               receiptNumber: `REC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
               subscriptionId: subscription.id,
               coachId: subCoachId,
+              coachTrackId: subTrackId,
               amountPaid: initialPaid,
               paymentMethod: subInput.paymentMethod ?? PaymentMethod.CASH,
               coachCommissionAmount: coachShare,

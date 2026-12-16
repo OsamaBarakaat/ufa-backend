@@ -40,7 +40,6 @@ export class ExpensesController {
   list() {
     return this.prisma.expense.findMany({
       orderBy: { incurredAt: 'desc' },
-      take: 100,
     });
   }
 

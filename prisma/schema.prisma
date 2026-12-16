@@ -124,9 +124,10 @@ model Coach {
   discipline        Discipline
   compensationType  CoachCompensationType @default(COMMISSION)
   commissionPercent Decimal               @default(50.00) @db.Decimal(5, 2)
-  monthlySalary     Decimal               @default(0.00) @db.Decimal(10, 2)
-  sessionRate       Decimal               @default(0.00) @db.Decimal(10, 2)
-  isActive          Boolean               @default(true)
+  monthlySalary          Decimal               @default(0.00) @db.Decimal(10, 2)
+  sessionRate            Decimal               @default(0.00) @db.Decimal(10, 2)
+  unsettledSessionsCount Int                   @default(0)
+  isActive               Boolean               @default(true)
 
   // Website CMS Fields
   showOnWebsite   Boolean @default(true)
@@ -143,6 +144,7 @@ model Coach {
   credentialsJson Json?
 
   user          User?
+  tracks        CoachTrack[]
   trainees      Trainee[]
   subscriptions Subscription[]
   payments      Payment[]
@@ -151,6 +153,30 @@ model Coach {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model CoachTrack {
+  id                     String                @id @default(cuid())
+  coachId                String
+  coach                  Coach                 @relation(fields: [coachId], references: [id], onDelete: Cascade)
+  nameAr                 String
+  nameEn                 String?
+  discipline             Discipline?
+  compensationType       CoachCompensationType @default(COMMISSION)
+  commissionPercent      Decimal               @default(50.00) @db.Decimal(5, 2)
+  monthlySalary          Decimal               @default(0.00) @db.Decimal(10, 2)
+  sessionRate            Decimal               @default(0.00) @db.Decimal(10, 2)
+  unsettledSessionsCount Int                   @default(0)
+  isActive               Boolean               @default(true)
+
+  subscriptions Subscription[]
+  payments      Payment[]
+  settlements   CoachSettlement[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([coachId])
 }
 
 model Program {
@@ -259,6 +285,8 @@ model Subscription {
   ownershipType     OwnershipType
   coachId           String?
   coach             Coach?        @relation(fields: [coachId], references: [id])
+  coachTrackId      String?
+  coachTrack        CoachTrack?   @relation(fields: [coachTrackId], references: [id])
   commissionPercent Decimal       @default(0.00) @db.Decimal(5, 2)
 
   totalSessions     Int
@@ -327,6 +355,8 @@ model Payment {
   subscription   Subscription @relation(fields: [subscriptionId], references: [id])
   coachId        String?
   coach          Coach?       @relation(fields: [coachId], references: [id])
+  coachTrackId   String?
+  coachTrack     CoachTrack?  @relation(fields: [coachTrackId], references: [id])
 
   amountPaid            Decimal       @db.Decimal(10, 2)
   paymentMethod         PaymentMethod
@@ -349,9 +379,11 @@ model Payment {
 }
 
 model CoachSettlement {
-  id                String    @id @default(cuid())
+  id                String      @id @default(cuid())
   coachId           String
-  coach             Coach     @relation(fields: [coachId], references: [id])
+  coach             Coach       @relation(fields: [coachId], references: [id])
+  coachTrackId      String?
+  coachTrack        CoachTrack? @relation(fields: [coachTrackId], references: [id])
   commissionTotal   Decimal   @default(0.00) @db.Decimal(10, 2)
   salaryTotal       Decimal   @default(0.00) @db.Decimal(10, 2)
   totalPaidToCoach  Decimal   @db.Decimal(10, 2)

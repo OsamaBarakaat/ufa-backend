@@ -139,7 +139,6 @@ export class LeadsService implements OnModuleInit {
       where,
       include: LEAD_INCLUDE,
       orderBy: [{ followUpAt: 'asc' }, { createdAt: 'desc' }],
-      take: 200,
     });
   }
 

@@ -110,6 +110,80 @@ class CreateCoachDto {
   galleryJson?: unknown;
 }
 
+class AdjustSessionsDto {
+  @IsNumber()
+  delta!: number;
+}
+
+class CreateCoachTrackDto {
+  @IsString()
+  nameAr!: string;
+
+  @IsOptional()
+  @IsString()
+  nameEn?: string;
+
+  @IsOptional()
+  @IsEnum(Discipline)
+  discipline?: Discipline;
+
+  @IsOptional()
+  @IsEnum(CoachCompensationType)
+  compensationType?: CoachCompensationType;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  commissionPercent?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  monthlySalary?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  sessionRate?: number;
+}
+
+class UpdateCoachTrackDto {
+  @IsOptional()
+  @IsString()
+  nameAr?: string;
+
+  @IsOptional()
+  @IsString()
+  nameEn?: string;
+
+  @IsOptional()
+  @IsEnum(Discipline)
+  discipline?: Discipline;
+
+  @IsOptional()
+  @IsEnum(CoachCompensationType)
+  compensationType?: CoachCompensationType;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  commissionPercent?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  monthlySalary?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  sessionRate?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
 class SettleCoachDto {
   @IsOptional()
   @IsString()
@@ -126,6 +200,10 @@ class SettleCoachDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  trackId?: string;
 }
 
 @ApiTags('Coaches')
@@ -203,6 +281,7 @@ export class CoachesController {
     @Param('id') id: string,
     @Query('from') fromStr: string,
     @Query('to') toStr: string,
+    @Query('trackId') trackId: string | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ) {
     const now = new Date();
@@ -212,7 +291,64 @@ export class CoachesController {
     const to = toStr
       ? new Date(`${toStr}T23:59:59.999`)
       : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-    return this.coachesService.getSettlement(id, from, to, user);
+    return this.coachesService.getSettlement(id, from, to, user, trackId);
+  }
+
+  @Post(':id/tracks')
+  @RequirePermissions('coaches:write')
+  createTrack(
+    @Param('id') id: string,
+    @Body() dto: CreateCoachTrackDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.coachesService.createTrack(id, dto, user.id);
+  }
+
+  @Patch(':id/tracks/:trackId')
+  @RequirePermissions('coaches:write')
+  updateTrack(
+    @Param('id') id: string,
+    @Param('trackId') trackId: string,
+    @Body() dto: UpdateCoachTrackDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.coachesService.updateTrack(id, trackId, dto, user.id);
+  }
+
+  @Delete(':id/tracks/:trackId')
+  @RequirePermissions('coaches:write')
+  deleteTrack(
+    @Param('id') id: string,
+    @Param('trackId') trackId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.coachesService.deleteTrack(id, trackId, user.id);
+  }
+
+  @Patch(':id/tracks/:trackId/sessions')
+  @RequirePermissions('coaches:write')
+  adjustTrackSessions(
+    @Param('id') id: string,
+    @Param('trackId') trackId: string,
+    @Body() dto: AdjustSessionsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.coachesService.adjustTrackSessions(
+      id,
+      trackId,
+      Number(dto.delta),
+      user.id,
+    );
+  }
+
+  @Patch(':id/sessions')
+  @RequirePermissions('coaches:write')
+  adjustSessions(
+    @Param('id') id: string,
+    @Body() dto: AdjustSessionsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.coachesService.adjustSessions(id, Number(dto.delta), user.id);
   }
 
   @Post(':id/settle')
@@ -231,7 +367,13 @@ export class CoachesController {
       : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
     return this.coachesService.settleCoach(
       id,
-      { from, to, includeSalary: dto.includeSalary, notes: dto.notes },
+      {
+        from,
+        to,
+        includeSalary: dto.includeSalary,
+        notes: dto.notes,
+        trackId: dto.trackId,
+      },
       user.id,
     );
   }

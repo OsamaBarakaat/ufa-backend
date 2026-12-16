@@ -69,7 +69,6 @@ export class BookingsController {
         program: { select: { id: true, nameEn: true, nameAr: true, slug: true } },
       },
       orderBy: { createdAt: 'desc' },
-      take: 100,
     });
   }
 

@@ -23,6 +23,7 @@ export class CoachesService {
       include: {
         _count: { select: { trainees: true, subscriptions: true } },
         user: { select: { id: true, email: true, isActive: true } },
+        tracks: { orderBy: { createdAt: 'asc' } },
       },
     });
   }
@@ -368,21 +369,34 @@ export class CoachesService {
     from: Date,
     to: Date,
     caller: AuthenticatedUser,
+    trackId?: string,
   ) {
     if (caller.systemKey === 'COACH' && caller.coachId !== coachId) {
       throw new ForbiddenException('لا يمكنك عرض تسويات مدرب آخر');
     }
 
-    const coach = await this.prisma.coach.findUnique({ where: { id: coachId } });
+    const coach = await this.prisma.coach.findUnique({
+      where: { id: coachId },
+      include: { tracks: { orderBy: { createdAt: 'asc' } } },
+    });
     if (!coach) throw new NotFoundException('المدرب غير موجود');
+
+    const activeTrack = trackId
+      ? coach.tracks.find((t) => t.id === trackId)
+      : undefined;
+    if (trackId && !activeTrack) {
+      throw new NotFoundException('البرنامج / الحساب غير موجود لهذا المدرب');
+    }
 
     const [payments, settlements, attendedSessionsCount] = await Promise.all([
       this.prisma.payment.findMany({
         where: {
           coachId,
+          ...(trackId ? { coachTrackId: trackId } : {}),
           paidAt: { gte: from, lte: to },
         },
         include: {
+          coachTrack: { select: { id: true, nameAr: true } },
           subscription: {
             include: {
               trainee: { select: { id: true, code: true, fullName: true, phone: true } },
@@ -393,17 +407,24 @@ export class CoachesService {
         orderBy: { paidAt: 'desc' },
       }),
       this.prisma.coachSettlement.findMany({
-        where: { coachId },
+        where: {
+          coachId,
+          ...(trackId ? { coachTrackId: trackId } : {}),
+        },
         orderBy: { settledAt: 'desc' },
         take: 10,
       }),
       this.prisma.checkIn.count({
         where: {
           checkedInAt: { gte: from, lte: to },
-          OR: [
-            { subscription: { coachId } },
-            { trainee: { coachId } },
-          ],
+          ...(trackId
+            ? { subscription: { coachId, coachTrackId: trackId } }
+            : {
+                OR: [
+                  { subscription: { coachId } },
+                  { trainee: { coachId } },
+                ],
+              }),
         },
       }),
     ]);
@@ -412,9 +433,20 @@ export class CoachesService {
       (sum, p) => sum + Number(p.amountPaid),
       0,
     );
-    const sessionRate = Number(coach.sessionRate ?? 0);
-    const sessionsEarnings = attendedSessionsCount * sessionRate;
-    const isPerSession = coach.compensationType === 'PER_SESSION';
+    const compType = activeTrack
+      ? activeTrack.compensationType
+      : coach.compensationType;
+    const isPerSession = compType === 'PER_SESSION';
+    const trackSessionsCount = activeTrack
+      ? activeTrack.unsettledSessionsCount
+      : coach.unsettledSessionsCount;
+    const effectiveSessionsCount = isPerSession
+      ? trackSessionsCount
+      : attendedSessionsCount;
+    const sessionRate = Number(
+      activeTrack ? activeTrack.sessionRate : coach.sessionRate ?? 0,
+    );
+    const sessionsEarnings = effectiveSessionsCount * sessionRate;
     const coachShareTotal = isPerSession
       ? sessionsEarnings
       : payments.reduce((sum, p) => sum + Number(p.coachCommissionAmount), 0);
@@ -433,11 +465,25 @@ export class CoachesService {
         nameEn: coach.nameEn,
         nameAr: coach.nameAr,
         discipline: coach.discipline,
-        compensationType: coach.compensationType,
-        commissionPercent: Number(coach.commissionPercent),
-        monthlySalary: Number(coach.monthlySalary),
+        compensationType: compType,
+        commissionPercent: Number(
+          activeTrack ? activeTrack.commissionPercent : coach.commissionPercent,
+        ),
+        monthlySalary: Number(
+          activeTrack ? activeTrack.monthlySalary : coach.monthlySalary,
+        ),
         sessionRate,
+        unsettledSessionsCount: trackSessionsCount,
       },
+      activeTrack: activeTrack
+        ? {
+            id: activeTrack.id,
+            nameAr: activeTrack.nameAr,
+            nameEn: activeTrack.nameEn,
+            compensationType: activeTrack.compensationType,
+          }
+        : null,
+      tracks: coach.tracks,
       period: { from, to },
       summary: {
         paymentsCount: payments.length,
@@ -446,7 +492,7 @@ export class CoachesService {
         coachShareTotal,
         unsettledShareTotal,
         academyShareTotal,
-        attendedSessionsCount,
+        attendedSessionsCount: effectiveSessionsCount,
         sessionRate,
         sessionsEarnings,
       },
@@ -462,8 +508,180 @@ export class CoachesService {
         academyShareAmount: Number(p.academyShareAmount),
         trainee: p.subscription.trainee,
         packageNameAr: p.subscription.package?.nameAr ?? 'اشتراك خاص',
+        trackNameAr: p.coachTrack?.nameAr ?? null,
       })),
     };
+  }
+
+  async createTrack(
+    coachId: string,
+    dto: {
+      nameAr: string;
+      nameEn?: string;
+      discipline?: Discipline;
+      compensationType?: CoachCompensationType;
+      commissionPercent?: number;
+      monthlySalary?: number;
+      sessionRate?: number;
+    },
+    actorId: string,
+  ) {
+    const coach = await this.prisma.coach.findUnique({ where: { id: coachId } });
+    if (!coach) throw new NotFoundException('المدرب غير موجود');
+
+    const track = await this.prisma.coachTrack.create({
+      data: {
+        coachId,
+        nameAr: dto.nameAr.trim(),
+        nameEn: dto.nameEn?.trim() || null,
+        discipline: dto.discipline ?? coach.discipline,
+        compensationType: dto.compensationType ?? 'COMMISSION',
+        commissionPercent: dto.commissionPercent ?? 50,
+        monthlySalary: dto.monthlySalary ?? 0,
+        sessionRate: dto.sessionRate ?? 0,
+      },
+    });
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'COACH_TRACK_CREATED',
+      entityType: 'CoachTrack',
+      entityId: track.id,
+      metadata: { coachId, nameAr: track.nameAr, compensationType: track.compensationType },
+    });
+
+    return track;
+  }
+
+  async updateTrack(
+    coachId: string,
+    trackId: string,
+    dto: {
+      nameAr?: string;
+      nameEn?: string;
+      discipline?: Discipline;
+      compensationType?: CoachCompensationType;
+      commissionPercent?: number;
+      monthlySalary?: number;
+      sessionRate?: number;
+      isActive?: boolean;
+    },
+    actorId: string,
+  ) {
+    const existing = await this.prisma.coachTrack.findFirst({
+      where: { id: trackId, coachId },
+    });
+    if (!existing) throw new NotFoundException('البرنامج غير موجود');
+
+    const updated = await this.prisma.coachTrack.update({
+      where: { id: trackId },
+      data: {
+        ...(dto.nameAr !== undefined ? { nameAr: dto.nameAr.trim() } : {}),
+        ...(dto.nameEn !== undefined ? { nameEn: dto.nameEn.trim() || null } : {}),
+        ...(dto.discipline !== undefined ? { discipline: dto.discipline } : {}),
+        ...(dto.compensationType !== undefined ? { compensationType: dto.compensationType } : {}),
+        ...(dto.commissionPercent !== undefined ? { commissionPercent: dto.commissionPercent } : {}),
+        ...(dto.monthlySalary !== undefined ? { monthlySalary: dto.monthlySalary } : {}),
+        ...(dto.sessionRate !== undefined ? { sessionRate: dto.sessionRate } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+      },
+    });
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'COACH_TRACK_UPDATED',
+      entityType: 'CoachTrack',
+      entityId: trackId,
+      metadata: { coachId, nameAr: updated.nameAr },
+    });
+
+    return updated;
+  }
+
+  async deleteTrack(coachId: string, trackId: string, actorId: string) {
+    const existing = await this.prisma.coachTrack.findFirst({
+      where: { id: trackId, coachId },
+    });
+    if (!existing) throw new NotFoundException('البرنامج غير موجود');
+
+    await this.prisma.coachTrack.delete({ where: { id: trackId } });
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'COACH_TRACK_DELETED',
+      entityType: 'CoachTrack',
+      entityId: trackId,
+      metadata: { coachId, nameAr: existing.nameAr },
+    });
+
+    return { deleted: true };
+  }
+
+  async adjustTrackSessions(
+    coachId: string,
+    trackId: string,
+    delta: number,
+    actorId: string,
+  ) {
+    if (!Number.isInteger(delta) || delta === 0) {
+      throw new BadRequestException('قيمة التعديل غير صحيحة');
+    }
+    const track = await this.prisma.coachTrack.findFirst({
+      where: { id: trackId, coachId },
+    });
+    if (!track) throw new NotFoundException('البرنامج غير موجود');
+    if (track.compensationType !== 'PER_SESSION') {
+      throw new BadRequestException('هذا البرنامج لا يعمل بنظام السيشن');
+    }
+
+    const previousCount = track.unsettledSessionsCount;
+    const nextCount = Math.max(0, previousCount + delta);
+
+    const updated = await this.prisma.coachTrack.update({
+      where: { id: trackId },
+      data: { unsettledSessionsCount: nextCount },
+      select: { id: true, unsettledSessionsCount: true },
+    });
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'COACH_TRACK_SESSIONS_ADJUSTED',
+      entityType: 'CoachTrack',
+      entityId: trackId,
+      metadata: { coachId, delta, previousCount, newCount: nextCount },
+    });
+
+    return updated;
+  }
+
+  async adjustSessions(coachId: string, delta: number, actorId: string) {
+    if (!Number.isInteger(delta) || delta === 0) {
+      throw new BadRequestException('قيمة التعديل غير صحيحة');
+    }
+    const coach = await this.prisma.coach.findUnique({ where: { id: coachId } });
+    if (!coach) throw new NotFoundException('المدرب غير موجود');
+    if (coach.compensationType !== 'PER_SESSION') {
+      throw new BadRequestException('هذا المدرب لا يعمل بنظام السيشن');
+    }
+
+    const previousCount = coach.unsettledSessionsCount;
+    const nextCount = Math.max(0, previousCount + delta);
+
+    const updated = await this.prisma.coach.update({
+      where: { id: coachId },
+      data: { unsettledSessionsCount: nextCount },
+      select: { id: true, unsettledSessionsCount: true },
+    });
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'COACH_SESSIONS_ADJUSTED',
+      entityType: 'Coach',
+      entityId: coachId,
+      metadata: { delta, previousCount, newCount: nextCount },
+    });
+
+    return updated;
   }
 
   /**
@@ -471,31 +689,64 @@ export class CoachesService {
    */
   async settleCoach(
     coachId: string,
-    params: { from: Date; to: Date; includeSalary?: boolean; notes?: string },
+    params: {
+      from: Date;
+      to: Date;
+      includeSalary?: boolean;
+      notes?: string;
+      trackId?: string;
+    },
     actorId: string,
   ) {
     const coach = await this.prisma.coach.findUnique({ where: { id: coachId } });
     if (!coach) throw new NotFoundException('المدرب غير موجود');
 
+    const track = params.trackId
+      ? await this.prisma.coachTrack.findFirst({
+          where: { id: params.trackId, coachId },
+        })
+      : null;
+    if (params.trackId && !track) {
+      throw new NotFoundException('البرنامج غير موجود لهذا المدرب');
+    }
+
     const unsettledPayments = await this.prisma.payment.findMany({
       where: {
         coachId,
+        ...(params.trackId ? { coachTrackId: params.trackId } : {}),
         settledAt: null,
         paidAt: { lte: params.to },
       },
     });
 
+    const compType = track ? track.compensationType : coach.compensationType;
     const commissionTotal = unsettledPayments.reduce(
       (s, p) => s + Number(p.coachCommissionAmount),
       0,
     );
     const salaryTotal =
-      params.includeSalary && coach.compensationType !== 'COMMISSION'
-        ? Number(coach.monthlySalary)
+      params.includeSalary &&
+      compType !== 'COMMISSION' &&
+      compType !== 'PER_SESSION'
+        ? Number(track ? track.monthlySalary : coach.monthlySalary)
         : 0;
-    const totalPaidToCoach = commissionTotal + salaryTotal;
+    const sessionsCount =
+      compType === 'PER_SESSION'
+        ? track
+          ? track.unsettledSessionsCount
+          : coach.unsettledSessionsCount
+        : 0;
+    const sessionsEarnings =
+      compType === 'PER_SESSION'
+        ? sessionsCount * Number(track ? track.sessionRate : coach.sessionRate ?? 0)
+        : 0;
+    const totalPaidToCoach = commissionTotal + salaryTotal + sessionsEarnings;
 
-    if (unsettledPayments.length === 0 && salaryTotal === 0) {
+    if (
+      unsettledPayments.length === 0 &&
+      salaryTotal === 0 &&
+      sessionsCount === 0
+    ) {
       throw new BadRequestException('لا توجد مستحقات غير مسواة لهذا المدرب');
     }
 
@@ -504,6 +755,7 @@ export class CoachesService {
       const created = await tx.coachSettlement.create({
         data: {
           coachId,
+          coachTrackId: params.trackId ?? null,
           commissionTotal,
           salaryTotal,
           totalPaidToCoach,
@@ -512,7 +764,13 @@ export class CoachesService {
           periodTo: params.to,
           settledById: actorId,
           settledAt: now,
-          notes: params.notes,
+          notes:
+            params.notes ||
+            (compType === 'PER_SESSION'
+              ? `تسوية ${sessionsCount} سيشن${track ? ` (${track.nameAr})` : ''}`
+              : track
+                ? `تسوية برنامج: ${track.nameAr}`
+                : undefined),
         },
       });
 
@@ -521,6 +779,20 @@ export class CoachesService {
           where: { id: { in: unsettledPayments.map((p) => p.id) } },
           data: { settledAt: now, settlementId: created.id },
         });
+      }
+
+      if (compType === 'PER_SESSION') {
+        if (track) {
+          await tx.coachTrack.update({
+            where: { id: track.id },
+            data: { unsettledSessionsCount: 0 },
+          });
+        } else {
+          await tx.coach.update({
+            where: { id: coachId },
+            data: { unsettledSessionsCount: 0 },
+          });
+        }
       }
 
       return created;

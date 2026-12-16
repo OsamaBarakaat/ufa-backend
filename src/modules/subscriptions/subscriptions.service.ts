@@ -40,6 +40,7 @@ export class SubscriptionsService {
       packageId?: string;
       ownershipType?: OwnershipType;
       coachId?: string;
+      coachTrackId?: string;
       totalSessions: number;
       durationDays?: number;
       startDate?: string;
@@ -71,18 +72,31 @@ export class SubscriptionsService {
     const effectiveCoach = effectiveCoachId
       ? await this.prisma.coach.findUnique({ where: { id: effectiveCoachId } })
       : null;
+    const effectiveTrack =
+      effectiveOwnership === 'COACH_AFFILIATED' && dto.coachTrackId
+        ? await this.prisma.coachTrack.findFirst({
+            where: { id: dto.coachTrackId, coachId: effectiveCoachId ?? undefined },
+          })
+        : null;
 
     const discount = dto.discountAmount ?? 0;
     const netTotal = Math.max(0, dto.packagePrice - discount);
     const initialPaid = Math.min(netTotal, Math.max(0, dto.initialPaidAmount ?? 0));
     const remainingBalance = Math.max(0, netTotal - initialPaid);
 
-    // If coach is SALARY-only, commission is 0%; otherwise use coach.commissionPercent
+    // If track is selected, use track's compensationType/commissionPercent; otherwise use coach's
+    const compType = effectiveTrack
+      ? effectiveTrack.compensationType
+      : effectiveCoach?.compensationType;
+    const rawCommission = effectiveTrack
+      ? Number(effectiveTrack.commissionPercent)
+      : Number(effectiveCoach?.commissionPercent ?? 0);
     const commissionPercent =
       effectiveOwnership === 'COACH_AFFILIATED' &&
       effectiveCoach &&
-      effectiveCoach.compensationType !== 'SALARY'
-        ? Number(effectiveCoach.commissionPercent)
+      compType !== 'SALARY' &&
+      compType !== 'PER_SESSION'
+        ? rawCommission
         : 0;
 
     const startDate = dto.startDate ? new Date(dto.startDate) : new Date();
@@ -104,6 +118,7 @@ export class SubscriptionsService {
           packageId: dto.packageId,
           ownershipType: effectiveOwnership,
           coachId: effectiveCoachId,
+          coachTrackId: effectiveTrack?.id ?? null,
           commissionPercent,
           totalSessions: dto.totalSessions,
           remainingSessions: dto.totalSessions,
@@ -128,6 +143,7 @@ export class SubscriptionsService {
             receiptNumber: `REC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
             subscriptionId: subscription.id,
             coachId: effectiveCoachId,
+            coachTrackId: effectiveTrack?.id ?? null,
             amountPaid: initialPaid,
             paymentMethod: dto.paymentMethod ?? PaymentMethod.CASH,
             coachCommissionAmount: coachShare,

@@ -27,6 +27,10 @@ class InitialSubscriptionDto {
   @IsString()
   coachId?: string;
 
+  @IsOptional()
+  @IsString()
+  coachTrackId?: string;
+
   @IsInt()
   @Min(1)
   totalSessions!: number;
@@ -87,6 +91,10 @@ class CreateTraineeDto {
   @IsOptional()
   @IsString()
   coachId?: string;
+
+  @IsOptional()
+  @IsString()
+  coachTrackId?: string;
 
   @IsOptional()
   @IsString()
