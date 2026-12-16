@@ -2,13 +2,16 @@ import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { OwnershipType, PaymentMethod } from '@prisma/client';
 import {
+  IsArray,
   IsEnum,
   IsInt,
   IsNumber,
   IsOptional,
   IsString,
   Min,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { SubscriptionsService } from './subscriptions.service';
 import { parsePagination } from '../../common/utils/pagination.util';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
@@ -41,6 +44,19 @@ class CreatePackageDto {
   priceEgp!: number;
 }
 
+class SplitAllocationDto {
+  @IsString()
+  coachId!: string;
+
+  @IsOptional()
+  @IsString()
+  coachTrackId?: string;
+
+  @IsInt()
+  @Min(1)
+  sessions!: number;
+}
+
 class CreateSubscriptionDto {
   @IsString()
   traineeId!: string;
@@ -60,6 +76,12 @@ class CreateSubscriptionDto {
   @IsOptional()
   @IsString()
   coachTrackId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SplitAllocationDto)
+  allocations?: SplitAllocationDto[];
 
   @IsInt()
   @Min(1)

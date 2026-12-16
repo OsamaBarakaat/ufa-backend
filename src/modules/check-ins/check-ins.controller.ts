@@ -21,6 +21,10 @@ class CheckInDto {
 
   @IsOptional()
   @IsString()
+  allocationId?: string;
+
+  @IsOptional()
+  @IsString()
   notes?: string;
 }
 
@@ -58,6 +62,7 @@ export class CheckInsController {
       user.id,
       dto.notes,
       canCheckInAny ? undefined : (user.coachId ?? undefined),
+      dto.allocationId,
     );
   }
 }

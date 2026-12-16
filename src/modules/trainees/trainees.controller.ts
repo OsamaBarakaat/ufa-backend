@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Discipline, OwnershipType, PaymentMethod } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsEnum,
   IsInt,
   IsNumber,
@@ -19,6 +20,19 @@ import {
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
 
+class SplitAllocationDto {
+  @IsString()
+  coachId!: string;
+
+  @IsOptional()
+  @IsString()
+  coachTrackId?: string;
+
+  @IsInt()
+  @Min(1)
+  sessions!: number;
+}
+
 class InitialSubscriptionDto {
   @IsOptional()
   @IsEnum(OwnershipType)
@@ -31,6 +45,12 @@ class InitialSubscriptionDto {
   @IsOptional()
   @IsString()
   coachTrackId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SplitAllocationDto)
+  allocations?: SplitAllocationDto[];
 
   @IsInt()
   @Min(1)
@@ -76,18 +96,21 @@ class CreateTraineeDto {
   @IsString()
   fullName!: string;
 
+  @IsOptional()
   @IsString()
-  phone!: string;
+  phone?: string;
 
   @IsOptional()
   @IsString()
   whatsappPhone?: string;
 
+  @IsOptional()
   @IsEnum(Discipline)
-  discipline!: Discipline;
+  discipline?: Discipline;
 
+  @IsOptional()
   @IsEnum(OwnershipType)
-  ownershipType!: OwnershipType;
+  ownershipType?: OwnershipType;
 
   @IsOptional()
   @IsString()

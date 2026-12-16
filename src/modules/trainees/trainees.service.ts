@@ -17,6 +17,12 @@ import {
   buildPaginatedResult,
   PaginationParams,
 } from '../../common/utils/pagination.util';
+import {
+  ResolvedAllocation,
+  resolveSplitAllocations,
+  splitAmountByAllocations,
+  SplitAllocationInput,
+} from '../../common/utils/allocations.util';
 
 @Injectable()
 export class TraineesService {
@@ -104,6 +110,12 @@ export class TraineesService {
           package: { select: { nameEn: true, nameAr: true } },
           coach: { select: { id: true, nameEn: true, nameAr: true } },
           coachTrack: { select: { id: true, nameAr: true, nameEn: true } },
+          allocations: {
+            include: {
+              coach: { select: { id: true, nameEn: true, nameAr: true } },
+              coachTrack: { select: { id: true, nameAr: true, nameEn: true } },
+            },
+          },
         },
       },
     };
@@ -187,10 +199,10 @@ export class TraineesService {
   async create(
     dto: {
       fullName: string;
-      phone: string;
+      phone?: string;
       whatsappPhone?: string;
-      discipline: Discipline;
-      ownershipType: OwnershipType;
+      discipline?: Discipline;
+      ownershipType?: OwnershipType;
       coachId?: string;
       notes?: string;
       healthNotes?: string;
@@ -198,6 +210,7 @@ export class TraineesService {
         ownershipType?: OwnershipType;
         coachId?: string;
         coachTrackId?: string;
+        allocations?: SplitAllocationInput[];
         totalSessions: number;
         durationDays?: number;
         startDate?: string;
@@ -211,63 +224,85 @@ export class TraineesService {
     },
     actorId: string,
   ) {
-    const cleanPhone = dto.phone.trim();
-    const existingPhone = await this.prisma.trainee.findUnique({
-      where: { phone: cleanPhone },
-      select: { id: true, fullName: true },
-    });
-    if (existingPhone) {
-      throw new BadRequestException(
-        `رقم الهاتف مسجل بالفعل للمتدرب: ${existingPhone.fullName}`,
-      );
+    const cleanPhone = dto.phone?.trim() || null;
+    if (cleanPhone) {
+      const existingPhone = await this.prisma.trainee.findUnique({
+        where: { phone: cleanPhone },
+        select: { id: true, fullName: true },
+      });
+      if (existingPhone) {
+        throw new BadRequestException(
+          `رقم الهاتف مسجل بالفعل للمتدرب: ${existingPhone.fullName}`,
+        );
+      }
     }
 
-    if (dto.ownershipType === 'COACH_AFFILIATED' && !dto.coachId) {
+    const effectiveDiscipline = dto.discipline ?? Discipline.MMA;
+    const effectiveOwnership = dto.ownershipType ?? OwnershipType.ACADEMY_DIRECT;
+
+    if (
+      effectiveOwnership === 'COACH_AFFILIATED' &&
+      !dto.coachId &&
+      !dto.subscription?.allocations?.length
+    ) {
       throw new BadRequestException('يجب اختيار المدرب للمتدرب التابع لمدرب');
     }
 
     const subInput = dto.subscription;
-    let subOwnership: OwnershipType = dto.ownershipType;
+    let subOwnership: OwnershipType = effectiveOwnership;
     let subCoachId: string | null = null;
     let subTrackId: string | null = null;
     let commissionPercent = 0;
+    let resolvedAllocations: ResolvedAllocation[] = [];
     let startDate = new Date();
     let expiresAt = new Date();
 
     if (subInput) {
-      subOwnership = subInput.ownershipType ?? dto.ownershipType;
-      subCoachId =
-        subOwnership === 'COACH_AFFILIATED'
-          ? subInput.coachId ?? dto.coachId ?? null
+      const hasSplit = Boolean(subInput.allocations && subInput.allocations.length > 0);
+      if (hasSplit) {
+        resolvedAllocations = await resolveSplitAllocations(
+          this.prisma,
+          subInput.allocations!,
+          subInput.totalSessions,
+        );
+        subOwnership = OwnershipType.COACH_AFFILIATED;
+        subCoachId = resolvedAllocations[0]?.coachId ?? null;
+        subTrackId = resolvedAllocations[0]?.coachTrackId ?? null;
+      } else {
+        subOwnership = subInput.ownershipType ?? effectiveOwnership;
+        subCoachId =
+          subOwnership === 'COACH_AFFILIATED'
+            ? subInput.coachId ?? dto.coachId ?? null
+            : null;
+        if (subOwnership === 'COACH_AFFILIATED' && !subCoachId) {
+          throw new BadRequestException('يجب اختيار الكابتن للاشتراك');
+        }
+
+        const subCoach = subCoachId
+          ? await this.prisma.coach.findUnique({ where: { id: subCoachId } })
           : null;
-      if (subOwnership === 'COACH_AFFILIATED' && !subCoachId) {
-        throw new BadRequestException('يجب اختيار الكابتن للاشتراك');
+        const subTrack =
+          subOwnership === 'COACH_AFFILIATED' && subInput.coachTrackId
+            ? await this.prisma.coachTrack.findFirst({
+                where: { id: subInput.coachTrackId, coachId: subCoachId ?? undefined },
+              })
+            : null;
+        subTrackId = subTrack?.id ?? null;
+
+        const compType = subTrack
+          ? subTrack.compensationType
+          : subCoach?.compensationType;
+        const rawCommission = subTrack
+          ? Number(subTrack.commissionPercent)
+          : Number(subCoach?.commissionPercent ?? 0);
+        commissionPercent =
+          subOwnership === 'COACH_AFFILIATED' &&
+          subCoach &&
+          compType !== 'SALARY' &&
+          compType !== 'PER_SESSION'
+            ? rawCommission
+            : 0;
       }
-
-      const subCoach = subCoachId
-        ? await this.prisma.coach.findUnique({ where: { id: subCoachId } })
-        : null;
-      const subTrack =
-        subOwnership === 'COACH_AFFILIATED' && subInput.coachTrackId
-          ? await this.prisma.coachTrack.findFirst({
-              where: { id: subInput.coachTrackId, coachId: subCoachId ?? undefined },
-            })
-          : null;
-      subTrackId = subTrack?.id ?? null;
-
-      const compType = subTrack
-        ? subTrack.compensationType
-        : subCoach?.compensationType;
-      const rawCommission = subTrack
-        ? Number(subTrack.commissionPercent)
-        : Number(subCoach?.commissionPercent ?? 0);
-      commissionPercent =
-        subOwnership === 'COACH_AFFILIATED' &&
-        subCoach &&
-        compType !== 'SALARY' &&
-        compType !== 'PER_SESSION'
-          ? rawCommission
-          : 0;
 
       startDate = subInput.startDate
         ? new Date(subInput.startDate)
@@ -296,10 +331,10 @@ export class TraineesService {
           fullName: dto.fullName.trim(),
           phone: cleanPhone,
           whatsappPhone: dto.whatsappPhone?.trim() || cleanPhone,
-          discipline: dto.discipline,
-          ownershipType: dto.ownershipType,
+          discipline: effectiveDiscipline,
+          ownershipType: effectiveOwnership,
           coachId:
-            dto.ownershipType === 'COACH_AFFILIATED' ? dto.coachId : null,
+            effectiveOwnership === 'COACH_AFFILIATED' ? dto.coachId ?? null : null,
           notes: dto.notes?.trim() || null,
           healthNotes: dto.healthNotes?.trim() || null,
         },
@@ -335,29 +370,70 @@ export class TraineesService {
             netTotal,
             totalPaid: initialPaid,
             remainingBalance,
+            ...(resolvedAllocations.length > 0
+              ? {
+                  allocations: {
+                    create: resolvedAllocations.map((a) => ({
+                      coachId: a.coachId,
+                      coachTrackId: a.coachTrackId,
+                      allocatedSessions: a.allocatedSessions,
+                      remainingSessions: a.remainingSessions,
+                      commissionPercent: a.commissionPercent,
+                    })),
+                  },
+                }
+              : {}),
           },
         });
         createdSubId = subscription.id;
 
         if (initialPaid > 0) {
-          const coachShare = Number(
-            ((initialPaid * commissionPercent) / 100).toFixed(2),
-          );
-          const academyShare = Number((initialPaid - coachShare).toFixed(2));
-          await tx.payment.create({
-            data: {
-              receiptNumber: `REC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-              subscriptionId: subscription.id,
-              coachId: subCoachId,
-              coachTrackId: subTrackId,
-              amountPaid: initialPaid,
-              paymentMethod: subInput.paymentMethod ?? PaymentMethod.CASH,
-              coachCommissionAmount: coachShare,
-              academyShareAmount: academyShare,
-              recordedById: actorId,
-              notes: subInput.notes?.trim() || 'دفعة اشتراك مبدئية',
-            },
-          });
+          if (resolvedAllocations.length > 0) {
+            const parts = splitAmountByAllocations(initialPaid, resolvedAllocations);
+            const baseReceipt = `REC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+            for (let i = 0; i < resolvedAllocations.length; i++) {
+              const alloc = resolvedAllocations[i];
+              const partAmount = parts[i];
+              if (partAmount <= 0) continue;
+              const coachShare = Number(
+                ((partAmount * alloc.commissionPercent) / 100).toFixed(2),
+              );
+              const academyShare = Number((partAmount - coachShare).toFixed(2));
+              await tx.payment.create({
+                data: {
+                  receiptNumber: `${baseReceipt}-${i + 1}`,
+                  subscriptionId: subscription.id,
+                  coachId: alloc.coachId,
+                  coachTrackId: alloc.coachTrackId,
+                  amountPaid: partAmount,
+                  paymentMethod: subInput.paymentMethod ?? PaymentMethod.CASH,
+                  coachCommissionAmount: coachShare,
+                  academyShareAmount: academyShare,
+                  recordedById: actorId,
+                  notes: subInput.notes?.trim() || 'دفعة اشتراك مقسمة مبدئية',
+                },
+              });
+            }
+          } else {
+            const coachShare = Number(
+              ((initialPaid * commissionPercent) / 100).toFixed(2),
+            );
+            const academyShare = Number((initialPaid - coachShare).toFixed(2));
+            await tx.payment.create({
+              data: {
+                receiptNumber: `REC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+                subscriptionId: subscription.id,
+                coachId: subCoachId,
+                coachTrackId: subTrackId,
+                amountPaid: initialPaid,
+                paymentMethod: subInput.paymentMethod ?? PaymentMethod.CASH,
+                coachCommissionAmount: coachShare,
+                academyShareAmount: academyShare,
+                recordedById: actorId,
+                notes: subInput.notes?.trim() || 'دفعة اشتراك مبدئية',
+              },
+            });
+          }
         }
       }
 
@@ -370,6 +446,13 @@ export class TraineesService {
             include: {
               package: { select: { nameEn: true, nameAr: true } },
               coach: { select: { id: true, nameEn: true, nameAr: true } },
+              coachTrack: { select: { id: true, nameAr: true, nameEn: true } },
+              allocations: {
+                include: {
+                  coach: { select: { id: true, nameEn: true, nameAr: true } },
+                  coachTrack: { select: { id: true, nameAr: true, nameEn: true } },
+                },
+              },
             },
           },
         },
@@ -385,7 +468,7 @@ export class TraineesService {
       entityId: result.trainee.id,
       metadata: {
         code: result.trainee.code,
-        ownershipType: dto.ownershipType,
+        ownershipType: effectiveOwnership,
         hasInitialSubscription: Boolean(subInput),
       },
     });

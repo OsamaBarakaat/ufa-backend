@@ -145,6 +145,7 @@ model Coach {
 
   user          User?
   tracks        CoachTrack[]
+  allocations   SubscriptionCoachAllocation[]
   trainees      Trainee[]
   subscriptions Subscription[]
   payments      Payment[]
@@ -170,6 +171,7 @@ model CoachTrack {
   isActive               Boolean               @default(true)
 
   subscriptions Subscription[]
+  allocations   SubscriptionCoachAllocation[]
   payments      Payment[]
   settlements   CoachSettlement[]
 
@@ -256,10 +258,10 @@ model Trainee {
   id            String        @id @default(cuid())
   code          String        @unique
   fullName      String
-  phone         String        @unique
+  phone         String?       @unique
   whatsappPhone String?
   dateOfBirth   DateTime?
-  discipline    Discipline
+  discipline    Discipline    @default(MMA)
   ownershipType OwnershipType @default(ACADEMY_DIRECT)
   coachId       String?
   coach         Coach?        @relation(fields: [coachId], references: [id])
@@ -303,14 +305,33 @@ model Subscription {
   totalPaid        Decimal @default(0.00) @db.Decimal(10, 2)
   remainingBalance Decimal @db.Decimal(10, 2)
 
-  payments Payment[]
-  freezes  SubscriptionFreeze[]
-  checkIns CheckIn[]
+  payments    Payment[]
+  freezes     SubscriptionFreeze[]
+  checkIns    CheckIn[]
+  allocations SubscriptionCoachAllocation[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([status, expiresAt])
+  @@index([coachId])
+}
+
+model SubscriptionCoachAllocation {
+  id                String       @id @default(cuid())
+  subscriptionId    String
+  subscription      Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  coachId           String
+  coach             Coach        @relation(fields: [coachId], references: [id])
+  coachTrackId      String?
+  coachTrack        CoachTrack?  @relation(fields: [coachTrackId], references: [id])
+  allocatedSessions Int
+  remainingSessions Int
+  commissionPercent Decimal      @default(0.00) @db.Decimal(5, 2)
+
+  checkIns CheckIn[]
+
+  @@index([subscriptionId])
   @@index([coachId])
 }
 
@@ -326,11 +347,13 @@ model SubscriptionFreeze {
 }
 
 model CheckIn {
-  id             String       @id @default(cuid())
+  id             String                       @id @default(cuid())
   traineeId      String
-  trainee        Trainee      @relation(fields: [traineeId], references: [id])
+  trainee        Trainee                      @relation(fields: [traineeId], references: [id])
   subscriptionId String
-  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
+  subscription   Subscription                 @relation(fields: [subscriptionId], references: [id])
+  allocationId   String?
+  allocation     SubscriptionCoachAllocation? @relation(fields: [allocationId], references: [id])
   recordedById   String
   recordedBy     User         @relation("RecordedCheckIns", fields: [recordedById], references: [id])
   checkedInAt    DateTime     @default(now())

@@ -12,6 +12,12 @@ import {
   buildPaginatedResult,
   PaginationParams,
 } from '../../common/utils/pagination.util';
+import {
+  ResolvedAllocation,
+  resolveSplitAllocations,
+  splitAmountByAllocations,
+  SplitAllocationInput,
+} from '../../common/utils/allocations.util';
 
 @Injectable()
 export class SubscriptionsService {
@@ -45,6 +51,7 @@ export class SubscriptionsService {
       ownershipType?: OwnershipType;
       coachId?: string;
       coachTrackId?: string;
+      allocations?: SplitAllocationInput[];
       totalSessions: number;
       durationDays?: number;
       startDate?: string;
@@ -63,45 +70,62 @@ export class SubscriptionsService {
     });
     if (!trainee) throw new NotFoundException('المتدرب غير موجود');
 
-    const effectiveOwnership = dto.ownershipType ?? trainee.ownershipType;
-    const effectiveCoachId =
-      effectiveOwnership === 'COACH_AFFILIATED'
-        ? dto.coachId ?? trainee.coachId
-        : null;
+    const hasSplit = Boolean(dto.allocations && dto.allocations.length > 0);
+    let resolvedAllocations: ResolvedAllocation[] = [];
+    let effectiveOwnership = dto.ownershipType ?? trainee.ownershipType;
+    let effectiveCoachId: string | null = null;
+    let effectiveTrackId: string | null = null;
+    let commissionPercent = 0;
 
-    if (effectiveOwnership === 'COACH_AFFILIATED' && !effectiveCoachId) {
-      throw new BadRequestException('يجب اختيار الكابتن لهذا الاشتراك');
+    if (hasSplit) {
+      resolvedAllocations = await resolveSplitAllocations(
+        this.prisma,
+        dto.allocations!,
+        dto.totalSessions,
+      );
+      effectiveOwnership = OwnershipType.COACH_AFFILIATED;
+      effectiveCoachId = resolvedAllocations[0]?.coachId ?? null;
+      effectiveTrackId = resolvedAllocations[0]?.coachTrackId ?? null;
+    } else {
+      effectiveCoachId =
+        effectiveOwnership === 'COACH_AFFILIATED'
+          ? dto.coachId ?? trainee.coachId
+          : null;
+
+      if (effectiveOwnership === 'COACH_AFFILIATED' && !effectiveCoachId) {
+        throw new BadRequestException('يجب اختيار الكابتن لهذا الاشتراك');
+      }
+
+      const effectiveCoach = effectiveCoachId
+        ? await this.prisma.coach.findUnique({ where: { id: effectiveCoachId } })
+        : null;
+      const effectiveTrack =
+        effectiveOwnership === 'COACH_AFFILIATED' && dto.coachTrackId
+          ? await this.prisma.coachTrack.findFirst({
+              where: { id: dto.coachTrackId, coachId: effectiveCoachId ?? undefined },
+            })
+          : null;
+      effectiveTrackId = effectiveTrack?.id ?? null;
+
+      const compType = effectiveTrack
+        ? effectiveTrack.compensationType
+        : effectiveCoach?.compensationType;
+      const rawCommission = effectiveTrack
+        ? Number(effectiveTrack.commissionPercent)
+        : Number(effectiveCoach?.commissionPercent ?? 0);
+      commissionPercent =
+        effectiveOwnership === 'COACH_AFFILIATED' &&
+        effectiveCoach &&
+        compType !== 'SALARY' &&
+        compType !== 'PER_SESSION'
+          ? rawCommission
+          : 0;
     }
-
-    const effectiveCoach = effectiveCoachId
-      ? await this.prisma.coach.findUnique({ where: { id: effectiveCoachId } })
-      : null;
-    const effectiveTrack =
-      effectiveOwnership === 'COACH_AFFILIATED' && dto.coachTrackId
-        ? await this.prisma.coachTrack.findFirst({
-            where: { id: dto.coachTrackId, coachId: effectiveCoachId ?? undefined },
-          })
-        : null;
 
     const discount = dto.discountAmount ?? 0;
     const netTotal = Math.max(0, dto.packagePrice - discount);
     const initialPaid = Math.min(netTotal, Math.max(0, dto.initialPaidAmount ?? 0));
     const remainingBalance = Math.max(0, netTotal - initialPaid);
-
-    // If track is selected, use track's compensationType/commissionPercent; otherwise use coach's
-    const compType = effectiveTrack
-      ? effectiveTrack.compensationType
-      : effectiveCoach?.compensationType;
-    const rawCommission = effectiveTrack
-      ? Number(effectiveTrack.commissionPercent)
-      : Number(effectiveCoach?.commissionPercent ?? 0);
-    const commissionPercent =
-      effectiveOwnership === 'COACH_AFFILIATED' &&
-      effectiveCoach &&
-      compType !== 'SALARY' &&
-      compType !== 'PER_SESSION'
-        ? rawCommission
-        : 0;
 
     const startDate = dto.startDate ? new Date(dto.startDate) : new Date();
     const expiresAt = dto.expiresAt
@@ -122,7 +146,7 @@ export class SubscriptionsService {
           packageId: dto.packageId,
           ownershipType: effectiveOwnership,
           coachId: effectiveCoachId,
-          coachTrackId: effectiveTrack?.id ?? null,
+          coachTrackId: effectiveTrackId,
           commissionPercent,
           totalSessions: dto.totalSessions,
           remainingSessions: dto.totalSessions,
@@ -134,28 +158,69 @@ export class SubscriptionsService {
           netTotal,
           totalPaid: initialPaid,
           remainingBalance,
+          ...(resolvedAllocations.length > 0
+            ? {
+                allocations: {
+                  create: resolvedAllocations.map((a) => ({
+                    coachId: a.coachId,
+                    coachTrackId: a.coachTrackId,
+                    allocatedSessions: a.allocatedSessions,
+                    remainingSessions: a.remainingSessions,
+                    commissionPercent: a.commissionPercent,
+                  })),
+                },
+              }
+            : {}),
         },
       });
 
       if (initialPaid > 0) {
-        const coachShare = Number(
-          ((initialPaid * commissionPercent) / 100).toFixed(2),
-        );
-        const academyShare = Number((initialPaid - coachShare).toFixed(2));
-        await tx.payment.create({
-          data: {
-            receiptNumber: `REC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-            subscriptionId: subscription.id,
-            coachId: effectiveCoachId,
-            coachTrackId: effectiveTrack?.id ?? null,
-            amountPaid: initialPaid,
-            paymentMethod: dto.paymentMethod ?? PaymentMethod.CASH,
-            coachCommissionAmount: coachShare,
-            academyShareAmount: academyShare,
-            recordedById: actorId,
-            notes: dto.notes?.trim() || 'دفعة اشتراك مبدئية',
-          },
-        });
+        if (resolvedAllocations.length > 0) {
+          const parts = splitAmountByAllocations(initialPaid, resolvedAllocations);
+          const baseReceipt = `REC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+          for (let i = 0; i < resolvedAllocations.length; i++) {
+            const alloc = resolvedAllocations[i];
+            const partAmount = parts[i];
+            if (partAmount <= 0) continue;
+            const coachShare = Number(
+              ((partAmount * alloc.commissionPercent) / 100).toFixed(2),
+            );
+            const academyShare = Number((partAmount - coachShare).toFixed(2));
+            await tx.payment.create({
+              data: {
+                receiptNumber: `${baseReceipt}-${i + 1}`,
+                subscriptionId: subscription.id,
+                coachId: alloc.coachId,
+                coachTrackId: alloc.coachTrackId,
+                amountPaid: partAmount,
+                paymentMethod: dto.paymentMethod ?? PaymentMethod.CASH,
+                coachCommissionAmount: coachShare,
+                academyShareAmount: academyShare,
+                recordedById: actorId,
+                notes: dto.notes?.trim() || 'دفعة اشتراك مقسمة مبدئية',
+              },
+            });
+          }
+        } else {
+          const coachShare = Number(
+            ((initialPaid * commissionPercent) / 100).toFixed(2),
+          );
+          const academyShare = Number((initialPaid - coachShare).toFixed(2));
+          await tx.payment.create({
+            data: {
+              receiptNumber: `REC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+              subscriptionId: subscription.id,
+              coachId: effectiveCoachId,
+              coachTrackId: effectiveTrackId,
+              amountPaid: initialPaid,
+              paymentMethod: dto.paymentMethod ?? PaymentMethod.CASH,
+              coachCommissionAmount: coachShare,
+              academyShareAmount: academyShare,
+              recordedById: actorId,
+              notes: dto.notes?.trim() || 'دفعة اشتراك مبدئية',
+            },
+          });
+        }
       }
 
       return subscription;
