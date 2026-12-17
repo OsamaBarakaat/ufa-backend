@@ -9,6 +9,7 @@ import {
   Query,
 } from '@nestjs/common';
 import {
+  IsArray,
   IsBoolean,
   IsInt,
   IsNotEmpty,
@@ -34,6 +35,11 @@ class CreateDisciplineDto {
   @IsOptional()
   @IsInt()
   sortOrder?: number;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  coachIds?: string[];
 }
 
 class UpdateDisciplineDto {
@@ -53,6 +59,11 @@ class UpdateDisciplineDto {
   @IsOptional()
   @IsInt()
   sortOrder?: number;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  coachIds?: string[];
 }
 
 @Controller('disciplines')

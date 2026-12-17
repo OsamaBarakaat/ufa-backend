@@ -117,11 +117,74 @@ export class DisciplinesService implements OnModuleInit {
     });
   }
 
+  private async syncCoachesForDiscipline(
+    cat: { key: string; nameAr: string; nameEn: string },
+    desiredCoachIds: string[],
+  ) {
+    const desiredSet = new Set(desiredCoachIds);
+    const allCoaches = await this.prisma.coach.findMany({
+      where: { isActive: true },
+      include: { tracks: true },
+    });
+
+    for (const coach of allCoaches) {
+      const viaBase = coach.discipline === cat.key;
+      const matchingTracks = coach.tracks.filter(
+        (t) => t.discipline === cat.key,
+      );
+      const activeMatchingTracks = matchingTracks.filter((t) => t.isActive);
+      const isCurrentlyLinked = viaBase || activeMatchingTracks.length > 0;
+      const shouldBeLinked = desiredSet.has(coach.id);
+
+      if (shouldBeLinked && !isCurrentlyLinked) {
+        if (matchingTracks.length > 0) {
+          await this.prisma.coachTrack.update({
+            where: { id: matchingTracks[0].id },
+            data: { isActive: true },
+          });
+        } else {
+          await this.prisma.coachTrack.create({
+            data: {
+              coachId: coach.id,
+              nameAr: cat.nameAr,
+              nameEn: cat.nameEn,
+              discipline: cat.key,
+              compensationType: coach.compensationType,
+              commissionPercent: coach.commissionPercent,
+              monthlySalary: coach.monthlySalary,
+              sessionRate: coach.sessionRate,
+              isActive: true,
+            },
+          });
+        }
+      } else if (!shouldBeLinked && isCurrentlyLinked) {
+        if (activeMatchingTracks.length > 0) {
+          await this.prisma.coachTrack.updateMany({
+            where: {
+              id: { in: activeMatchingTracks.map((t) => t.id) },
+            },
+            data: { isActive: false },
+          });
+        }
+        if (viaBase) {
+          const fallbackTrack = coach.tracks.find(
+            (t) => t.isActive && t.discipline && t.discipline !== cat.key,
+          );
+          await this.prisma.coach.update({
+            where: { id: coach.id },
+            data: { discipline: fallbackTrack?.discipline ?? '' },
+          });
+        }
+      }
+    }
+  }
+
   async create(dto: {
     key?: string;
     nameAr: string;
     nameEn?: string;
     sortOrder?: number;
+    coachIds?: string[];
   }) {
     const nameAr = dto.nameAr.trim();
     const nameEn = (dto.nameEn?.trim() || nameAr).trim();
@@ -138,7 +201,7 @@ export class DisciplinesService implements OnModuleInit {
       _max: { sortOrder: true },
     });
 
-    return this.prisma.sportCategory.create({
+    const created = await this.prisma.sportCategory.create({
       data: {
         key,
         nameAr,
@@ -147,6 +210,12 @@ export class DisciplinesService implements OnModuleInit {
         isActive: true,
       },
     });
+
+    if (dto.coachIds && dto.coachIds.length > 0) {
+      await this.syncCoachesForDiscipline(created, dto.coachIds);
+    }
+
+    return created;
   }
 
   async update(
@@ -156,12 +225,13 @@ export class DisciplinesService implements OnModuleInit {
       nameEn?: string;
       isActive?: boolean;
       sortOrder?: number;
+      coachIds?: string[];
     },
   ) {
     const existing = await this.prisma.sportCategory.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('التصنيف غير موجود');
 
-    return this.prisma.sportCategory.update({
+    const updated = await this.prisma.sportCategory.update({
       where: { id },
       data: {
         ...(dto.nameAr !== undefined ? { nameAr: dto.nameAr.trim() } : {}),
@@ -170,6 +240,12 @@ export class DisciplinesService implements OnModuleInit {
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
       },
     });
+
+    if (dto.coachIds !== undefined) {
+      await this.syncCoachesForDiscipline(updated, dto.coachIds);
+    }
+
+    return updated;
   }
 
   async remove(id: string) {
