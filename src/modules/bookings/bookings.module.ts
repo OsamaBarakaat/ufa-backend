@@ -88,7 +88,15 @@ export class BookingsController {
     };
 
     const include = {
-      program: { select: { id: true, nameEn: true, nameAr: true, slug: true } },
+      program: {
+        select: {
+          id: true,
+          nameEn: true,
+          nameAr: true,
+          slug: true,
+          discipline: true,
+        },
+      },
     };
 
     const pagination = parsePagination(page, pageSize);

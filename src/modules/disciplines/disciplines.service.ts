@@ -43,9 +43,77 @@ export class DisciplinesService implements OnModuleInit {
   }
 
   async findAll(includeInactive = false) {
-    return this.prisma.sportCategory.findMany({
-      where: includeInactive ? undefined : { isActive: true },
-      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    const [categories, traineeGroups, activeTrainees, coaches] =
+      await Promise.all([
+        this.prisma.sportCategory.findMany({
+          where: includeInactive ? undefined : { isActive: true },
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+        }),
+        this.prisma.trainee.groupBy({
+          by: ['discipline'],
+          _count: { _all: true },
+        }),
+        this.prisma.trainee.groupBy({
+          by: ['discipline'],
+          where: {
+            subscriptions: { some: { status: 'ACTIVE' } },
+          },
+          _count: { _all: true },
+        }),
+        this.prisma.coach.findMany({
+          where: { isActive: true },
+          select: {
+            id: true,
+            nameAr: true,
+            discipline: true,
+            tracks: {
+              where: { isActive: true },
+              select: { id: true, nameAr: true, discipline: true },
+            },
+          },
+          orderBy: { nameAr: 'asc' },
+        }),
+      ]);
+
+    const totalMap = new Map(
+      traineeGroups.map((g) => [g.discipline, g._count._all]),
+    );
+    const activeMap = new Map(
+      activeTrainees.map((g) => [g.discipline, g._count._all]),
+    );
+
+    return categories.map((cat) => {
+      const linkedCoaches: Array<{
+        id: string;
+        nameAr: string;
+        viaBase: boolean;
+        trackNames: string[];
+      }> = [];
+
+      for (const c of coaches) {
+        const viaBase = c.discipline === cat.key;
+        const matchingTracks = c.tracks
+          .filter((t) => (t.discipline ?? c.discipline) === cat.key)
+          .map((t) => t.nameAr);
+        if (viaBase || matchingTracks.length > 0) {
+          linkedCoaches.push({
+            id: c.id,
+            nameAr: c.nameAr,
+            viaBase,
+            trackNames: matchingTracks,
+          });
+        }
+      }
+
+      return {
+        ...cat,
+        stats: {
+          totalTrainees: totalMap.get(cat.key) ?? 0,
+          activeTrainees: activeMap.get(cat.key) ?? 0,
+          coachesCount: linkedCoaches.length,
+        },
+        coaches: linkedCoaches,
+      };
     });
   }
 
