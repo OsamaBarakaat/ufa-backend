@@ -10,10 +10,9 @@ import {
   Put,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Discipline, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import {
   IsBoolean,
-  IsEnum,
   IsInt,
   IsOptional,
   IsString,
@@ -33,8 +32,8 @@ class CreateProgramDto {
   @IsString()
   slug!: string;
 
-  @IsEnum(Discipline)
-  discipline!: Discipline;
+  @IsString()
+  discipline!: string;
 
   @IsOptional()
   @IsInt()

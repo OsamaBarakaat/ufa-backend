@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { CoachCompensationType, Discipline, Prisma } from '@prisma/client';
+import { CoachCompensationType, Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
@@ -79,7 +79,7 @@ export class CoachesService {
       phone?: string;
       email: string;
       password: string;
-      discipline: Discipline;
+      discipline: string;
       compensationType?: CoachCompensationType;
       commissionPercent?: number;
       monthlySalary?: number;
@@ -175,7 +175,7 @@ export class CoachesService {
       phone: string;
       email: string;
       password: string;
-      discipline: Discipline;
+      discipline: string;
       compensationType: CoachCompensationType;
       commissionPercent: number;
       monthlySalary: number;
@@ -583,7 +583,7 @@ export class CoachesService {
     dto: {
       nameAr: string;
       nameEn?: string;
-      discipline?: Discipline;
+      discipline?: string;
       compensationType?: CoachCompensationType;
       commissionPercent?: number;
       monthlySalary?: number;
@@ -624,7 +624,7 @@ export class CoachesService {
     dto: {
       nameAr?: string;
       nameEn?: string;
-      discipline?: Discipline;
+      discipline?: string;
       compensationType?: CoachCompensationType;
       commissionPercent?: number;
       monthlySalary?: number;

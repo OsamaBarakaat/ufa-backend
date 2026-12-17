@@ -9,7 +9,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { CoachCompensationType, Discipline } from '@prisma/client';
+import { CoachCompensationType } from '@prisma/client';
 import {
   IsBoolean,
   IsEmail,
@@ -50,8 +50,8 @@ class CreateCoachDto {
   @MinLength(6, { message: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل' })
   password!: string;
 
-  @IsEnum(Discipline)
-  discipline!: Discipline;
+  @IsString()
+  discipline!: string;
 
   @IsOptional()
   @IsEnum(CoachCompensationType)
@@ -125,8 +125,8 @@ class CreateCoachTrackDto {
   nameEn?: string;
 
   @IsOptional()
-  @IsEnum(Discipline)
-  discipline?: Discipline;
+  @IsString()
+  discipline?: string;
 
   @IsOptional()
   @IsEnum(CoachCompensationType)
@@ -158,8 +158,8 @@ class UpdateCoachTrackDto {
   nameEn?: string;
 
   @IsOptional()
-  @IsEnum(Discipline)
-  discipline?: Discipline;
+  @IsString()
+  discipline?: string;
 
   @IsOptional()
   @IsEnum(CoachCompensationType)

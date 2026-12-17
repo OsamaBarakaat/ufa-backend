@@ -1,5 +1,16 @@
-import { Discipline, PrismaClient, SystemRoleKey } from '@prisma/client';
+import { PrismaClient, SystemRoleKey } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+
+const Discipline = {
+  KIDS: 'KIDS',
+  MMA: 'MMA',
+  KICKBOXING: 'KICKBOXING',
+  BOXING: 'BOXING',
+  JIU_JITSU: 'JIU_JITSU',
+  LADIES: 'LADIES',
+  WRESTLING: 'WRESTLING',
+  PRIVATE: 'PRIVATE',
+} as const;
 
 const prisma = new PrismaClient();
 

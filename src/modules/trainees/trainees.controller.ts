@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Discipline, OwnershipType, PaymentMethod } from '@prisma/client';
+import { OwnershipType, PaymentMethod } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsArray,
@@ -105,8 +105,8 @@ class CreateTraineeDto {
   whatsappPhone?: string;
 
   @IsOptional()
-  @IsEnum(Discipline)
-  discipline?: Discipline;
+  @IsString()
+  discipline?: string;
 
   @IsOptional()
   @IsEnum(OwnershipType)
@@ -148,8 +148,8 @@ class UpdateTraineeDto {
   whatsappPhone?: string | null;
 
   @IsOptional()
-  @IsEnum(Discipline)
-  discipline?: Discipline;
+  @IsString()
+  discipline?: string;
 
   @IsOptional()
   @IsString()

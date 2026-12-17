@@ -97,15 +97,15 @@ model User {
 // 2. COACHES & PROGRAMS (ACADEMY + WEBSITE)
 // ==========================================
 
-enum Discipline {
-  KIDS
-  MMA
-  KICKBOXING
-  BOXING
-  JIU_JITSU
-  LADIES
-  WRESTLING
-  PRIVATE
+model SportCategory {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  nameAr    String
+  nameEn    String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 enum CoachCompensationType {
@@ -121,7 +121,7 @@ model Coach {
   nameEn            String
   nameAr            String
   phone             String?
-  discipline        Discipline
+  discipline        String                @default("MMA")
   compensationType  CoachCompensationType @default(COMMISSION)
   commissionPercent Decimal               @default(50.00) @db.Decimal(5, 2)
   monthlySalary          Decimal               @default(0.00) @db.Decimal(10, 2)
@@ -162,7 +162,7 @@ model CoachTrack {
   coach                  Coach                 @relation(fields: [coachId], references: [id], onDelete: Cascade)
   nameAr                 String
   nameEn                 String?
-  discipline             Discipline?
+  discipline             String?
   compensationType       CoachCompensationType @default(COMMISSION)
   commissionPercent      Decimal               @default(50.00) @db.Decimal(5, 2)
   monthlySalary          Decimal               @default(0.00) @db.Decimal(10, 2)
@@ -184,7 +184,7 @@ model CoachTrack {
 model Program {
   id          String     @id @default(cuid())
   slug        String     @unique
-  discipline  Discipline
+  discipline  String     @default("MMA")
   priority    Int        @default(0)
   isPublished Boolean    @default(true)
 
@@ -261,7 +261,7 @@ model Trainee {
   phone         String?       @unique
   whatsappPhone String?
   dateOfBirth   DateTime?
-  discipline    Discipline    @default(MMA)
+  discipline    String        @default("MMA")
   ownershipType OwnershipType @default(ACADEMY_DIRECT)
   coachId       String?
   coach         Coach?        @relation(fields: [coachId], references: [id])
@@ -609,7 +609,7 @@ model Lead {
   fullName        String
   phone           String
   whatsappPhone   String?
-  discipline      Discipline?
+  discipline      String?
   source          LeadSource  @default(PHONE_CALL)
   status          LeadStatus  @default(NEW)
   notes           String?     @db.Text

@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
-import { Discipline, LeadSource, LeadStatus, Prisma } from '@prisma/client';
+import { LeadSource, LeadStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit/audit.service';
 import {
@@ -11,7 +11,7 @@ export interface CreateLeadInput {
   fullName: string;
   phone: string;
   whatsappPhone?: string;
-  discipline?: Discipline;
+  discipline?: string;
   source?: LeadSource;
   status?: LeadStatus;
   notes?: string;
@@ -23,7 +23,7 @@ export interface UpdateLeadInput {
   fullName?: string;
   phone?: string;
   whatsappPhone?: string | null;
-  discipline?: Discipline | null;
+  discipline?: string | null;
   source?: LeadSource;
   status?: LeadStatus;
   notes?: string | null;

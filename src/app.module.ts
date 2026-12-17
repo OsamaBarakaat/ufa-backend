@@ -22,6 +22,7 @@ import { CmsModule } from './modules/cms/cms.module';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
 import { LeadsModule } from './modules/leads/leads.module';
+import { DisciplinesModule } from './modules/disciplines/disciplines.module';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { LeadsModule } from './modules/leads/leads.module';
     AuditLogsModule,
     UploadsModule,
     LeadsModule,
+    DisciplinesModule,
   ],
   controllers: [AppController],
   providers: [

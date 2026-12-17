@@ -1,6 +1,5 @@
 import {
   CoachCompensationType,
-  Discipline,
   ExpenseCategory,
   LeadSource,
   LeadStatus,
@@ -9,6 +8,18 @@ import {
   PrismaClient,
   SubscriptionStatus,
 } from '@prisma/client';
+
+const Discipline = {
+  KIDS: 'KIDS',
+  MMA: 'MMA',
+  KICKBOXING: 'KICKBOXING',
+  BOXING: 'BOXING',
+  JIU_JITSU: 'JIU_JITSU',
+  LADIES: 'LADIES',
+  WRESTLING: 'WRESTLING',
+  PRIVATE: 'PRIVATE',
+} as const;
+type Discipline = string;
 import * as bcrypt from 'bcrypt';
 
 const prisma = new PrismaClient();

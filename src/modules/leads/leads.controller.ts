@@ -9,7 +9,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Discipline, LeadSource, LeadStatus } from '@prisma/client';
+import { LeadSource, LeadStatus } from '@prisma/client';
 import {
   IsBoolean,
   IsEnum,
@@ -39,8 +39,8 @@ class CreateLeadDto {
   whatsappPhone?: string;
 
   @IsOptional()
-  @IsEnum(Discipline)
-  discipline?: Discipline;
+  @IsString()
+  discipline?: string;
 
   @IsOptional()
   @IsEnum(LeadSource)
@@ -79,8 +79,8 @@ class UpdateLeadDto {
   whatsappPhone?: string | null;
 
   @IsOptional()
-  @IsEnum(Discipline)
-  discipline?: Discipline | null;
+  @IsString()
+  discipline?: string | null;
 
   @IsOptional()
   @IsEnum(LeadSource)

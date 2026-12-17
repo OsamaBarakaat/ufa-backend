@@ -5,7 +5,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
-  Discipline,
   OwnershipType,
   PaymentMethod,
   SubscriptionStatus,
@@ -201,7 +200,7 @@ export class TraineesService {
       fullName: string;
       phone?: string;
       whatsappPhone?: string;
-      discipline?: Discipline;
+      discipline?: string;
       ownershipType?: OwnershipType;
       coachId?: string;
       notes?: string;
@@ -237,7 +236,7 @@ export class TraineesService {
       }
     }
 
-    const effectiveDiscipline = dto.discipline ?? Discipline.MMA;
+    const effectiveDiscipline = dto.discipline || 'MMA';
     const effectiveOwnership = dto.ownershipType ?? OwnershipType.ACADEMY_DIRECT;
 
     if (
@@ -496,7 +495,7 @@ export class TraineesService {
       fullName?: string;
       phone?: string;
       whatsappPhone?: string | null;
-      discipline?: Discipline;
+      discipline?: string;
       notes?: string | null;
       healthNotes?: string | null;
     },
