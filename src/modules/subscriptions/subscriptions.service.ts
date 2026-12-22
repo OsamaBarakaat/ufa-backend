@@ -454,4 +454,112 @@ export class SubscriptionsService {
     const sliced = deduped.slice(pagination.skip, pagination.skip + pagination.take);
     return buildPaginatedResult(sliced, deduped.length, pagination);
   }
+
+  async adjustRemainingSessions(
+    subscriptionId: string,
+    delta: number,
+    allocationId: string | undefined,
+    reason: string | undefined,
+    actorId: string,
+  ) {
+    if (!Number.isInteger(delta) || delta === 0) {
+      throw new BadRequestException('قيمة التعديل يجب أن تكون رقماً صحيحاً غير صفري');
+    }
+
+    const sub = await this.prisma.subscription.findUnique({
+      where: { id: subscriptionId },
+      include: {
+        trainee: { select: { id: true, fullName: true, code: true } },
+        allocations: {
+          include: {
+            coach: { select: { id: true, nameAr: true } },
+          },
+        },
+      },
+    });
+    if (!sub) throw new NotFoundException('الاشتراك غير موجود');
+
+    let targetAllocation = allocationId
+      ? sub.allocations.find((a) => a.id === allocationId)
+      : undefined;
+
+    if (sub.allocations.length > 0 && !targetAllocation) {
+      if (sub.allocations.length === 1) {
+        targetAllocation = sub.allocations[0];
+      } else {
+        throw new BadRequestException(
+          'هذا الاشتراك مقسم بين أكثر من مدرب — يرجى تحديد الكابتن المراد تعديل حصصه',
+        );
+      }
+    }
+
+    if (allocationId && !targetAllocation) {
+      throw new BadRequestException('حصة الكابتن المختارة غير موجودة في هذا الاشتراك');
+    }
+
+    if (targetAllocation) {
+      const nextAllocRemaining = targetAllocation.remainingSessions + delta;
+      if (nextAllocRemaining < 0) {
+        throw new BadRequestException(
+          `لا يمكن أن يكون رصيد حصص كابتن ${targetAllocation.coach.nameAr} أقل من صفر`,
+        );
+      }
+    }
+
+    const nextRemaining = sub.remainingSessions + delta;
+    if (nextRemaining < 0) {
+      throw new BadRequestException('لا يمكن أن يكون عدد الحصص المتبقية أقل من صفر');
+    }
+
+    const now = new Date();
+    let nextStatus = sub.status;
+    if (sub.status === SubscriptionStatus.COMPLETED && nextRemaining > 0 && sub.expiresAt >= now) {
+      nextStatus = SubscriptionStatus.ACTIVE;
+    } else if (sub.status === SubscriptionStatus.ACTIVE && nextRemaining === 0) {
+      nextStatus = SubscriptionStatus.COMPLETED;
+    }
+
+    const updatedSub = await this.prisma.$transaction(async (tx) => {
+      if (targetAllocation) {
+        await tx.subscriptionCoachAllocation.update({
+          where: { id: targetAllocation.id },
+          data: { remainingSessions: targetAllocation.remainingSessions + delta },
+        });
+      }
+
+      return tx.subscription.update({
+        where: { id: sub.id },
+        data: {
+          remainingSessions: nextRemaining,
+          status: nextStatus,
+        },
+        include: {
+          allocations: {
+            include: {
+              coach: { select: { id: true, nameAr: true, nameEn: true } },
+            },
+          },
+        },
+      });
+    });
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'SUBSCRIPTION_SESSIONS_ADJUSTED',
+      entityType: 'Subscription',
+      entityId: sub.id,
+      metadata: {
+        traineeId: sub.trainee.id,
+        traineeName: sub.trainee.fullName,
+        previousRemaining: sub.remainingSessions,
+        newRemaining: nextRemaining,
+        delta,
+        allocationId: targetAllocation?.id ?? null,
+        coachName: targetAllocation?.coach.nameAr ?? null,
+        reason: reason?.trim() || null,
+      },
+    });
+
+    return updatedSub;
+  }
 }

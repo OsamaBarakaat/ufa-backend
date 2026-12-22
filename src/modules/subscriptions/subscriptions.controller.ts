@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { OwnershipType, PaymentMethod } from '@prisma/client';
 import {
@@ -133,6 +133,19 @@ class FreezeDto {
   reason?: string;
 }
 
+class AdjustSessionsDto {
+  @IsInt()
+  delta!: number;
+
+  @IsOptional()
+  @IsString()
+  allocationId?: string;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
 @ApiTags('Subscriptions & Packages')
 @ApiBearerAuth()
 @Controller('subscriptions')
@@ -179,6 +192,22 @@ export class SubscriptionsController {
   @RequirePermissions('subscriptions:write')
   resume(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.subscriptionsService.resumeSubscription(id, user.id);
+  }
+
+  @Patch(':id/sessions')
+  @RequirePermissions('subscriptions:write')
+  adjustSessions(
+    @Param('id') id: string,
+    @Body() dto: AdjustSessionsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.subscriptionsService.adjustRemainingSessions(
+      id,
+      dto.delta,
+      dto.allocationId,
+      dto.reason,
+      user.id,
+    );
   }
 
   @Get('expiring-soon')

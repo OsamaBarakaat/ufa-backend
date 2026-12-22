@@ -1,8 +1,9 @@
 import {
   Body,
   Controller,
-  ForbiddenException,
+  Delete,
   Get,
+  Param,
   Post,
   Query,
 } from '@nestjs/common';
@@ -14,6 +15,7 @@ import {
   AuthenticatedUser,
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
+import { parsePagination } from '../../common/utils/pagination.util';
 
 class CheckInDto {
   @IsString()
@@ -40,29 +42,58 @@ export class CheckInsController {
     return this.checkInsService.searchForCheckIn(q ?? '');
   }
 
+  @Get('today')
+  @RequirePermissions('checkin:create')
+  today() {
+    return this.checkInsService.getTodayCheckIns();
+  }
+
   @Get('recent')
   @RequirePermissions('checkin:create')
   recent() {
     return this.checkInsService.recentCheckIns();
   }
 
+  @Get('history')
+  @RequirePermissions('checkin:create')
+  history(
+    @Query('date') date?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('q') q?: string,
+    @Query('coachId') coachId?: string,
+    @Query('discipline') discipline?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.checkInsService.getHistory({
+      date,
+      from,
+      to,
+      q,
+      coachId,
+      discipline,
+      pagination: parsePagination(page, pageSize),
+    });
+  }
+
   @Post()
+  @RequirePermissions('checkin:create')
   checkIn(@Body() dto: CheckInDto, @CurrentUser() user: AuthenticatedUser) {
-    const canCheckInAny =
-      user.systemKey === 'SUPER_ADMIN' ||
-      user.permissions.includes('*') ||
-      user.permissions.includes('checkin:create');
-
-    if (!canCheckInAny && !user.coachId) {
-      throw new ForbiddenException('ليس لديك صلاحية تسجيل الحضور');
-    }
-
     return this.checkInsService.checkIn(
       dto.identifier,
       user.id,
       dto.notes,
-      canCheckInAny ? undefined : (user.coachId ?? undefined),
       dto.allocationId,
     );
+  }
+
+  @Delete(':id')
+  @RequirePermissions('checkin:create')
+  undoCheckIn(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.checkInsService.undoCheckIn(id, user.id);
   }
 }
