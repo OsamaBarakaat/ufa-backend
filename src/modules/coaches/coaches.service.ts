@@ -260,6 +260,18 @@ export class CoachesService {
       return updatedCoach;
     });
 
+    if (
+      dto.compensationType !== undefined ||
+      dto.commissionPercent !== undefined
+    ) {
+      await this.recalculateUnsettledForTarget({
+        coachId: id,
+        coachTrackId: null,
+        compensationType: updated.compensationType,
+        commissionPercent: Number(updated.commissionPercent),
+      });
+    }
+
     await this.audit.log({
       userId: actorId,
       action: 'COACH_UPDATED',
@@ -268,6 +280,63 @@ export class CoachesService {
     });
 
     return updated;
+  }
+
+  private async recalculateUnsettledForTarget(params: {
+    coachId: string;
+    coachTrackId: string | null;
+    compensationType: CoachCompensationType;
+    commissionPercent: number;
+  }) {
+    const effectiveCommission =
+      params.compensationType === 'COMMISSION' ||
+      params.compensationType === 'BOTH'
+        ? Number(params.commissionPercent ?? 0)
+        : 0;
+
+    await this.prisma.$transaction(async (tx) => {
+      const unsettledPayments = await tx.payment.findMany({
+        where: {
+          coachId: params.coachId,
+          coachTrackId: params.coachTrackId,
+          settledAt: null,
+        },
+        select: { id: true, amountPaid: true },
+      });
+
+      for (const p of unsettledPayments) {
+        const amount = Number(p.amountPaid);
+        const coachShare = Number(
+          ((amount * effectiveCommission) / 100).toFixed(2),
+        );
+        const academyShare = Number((amount - coachShare).toFixed(2));
+        await tx.payment.update({
+          where: { id: p.id },
+          data: {
+            coachCommissionAmount: coachShare,
+            academyShareAmount: academyShare,
+          },
+        });
+      }
+
+      await tx.subscription.updateMany({
+        where: {
+          coachId: params.coachId,
+          coachTrackId: params.coachTrackId,
+          status: { in: ['ACTIVE', 'FROZEN'] },
+        },
+        data: { commissionPercent: effectiveCommission },
+      });
+
+      await tx.subscriptionCoachAllocation.updateMany({
+        where: {
+          coachId: params.coachId,
+          coachTrackId: params.coachTrackId,
+          subscription: { status: { in: ['ACTIVE', 'FROZEN'] } },
+        },
+        data: { commissionPercent: effectiveCommission },
+      });
+    });
   }
 
   async toggleActive(id: string, isActive: boolean, actorId: string) {
@@ -652,6 +721,18 @@ export class CoachesService {
       },
     });
 
+    if (
+      dto.compensationType !== undefined ||
+      dto.commissionPercent !== undefined
+    ) {
+      await this.recalculateUnsettledForTarget({
+        coachId,
+        coachTrackId: trackId,
+        compensationType: updated.compensationType,
+        commissionPercent: Number(updated.commissionPercent),
+      });
+    }
+
     await this.audit.log({
       userId: actorId,
       action: 'COACH_TRACK_UPDATED',
@@ -834,6 +915,7 @@ export class CoachesService {
           salaryTotal,
           totalPaidToCoach,
           paymentsCount: unsettledPayments.length,
+          sessionsCount,
           periodFrom: params.from,
           periodTo: params.to,
           settledById: actorId,
@@ -885,6 +967,70 @@ export class CoachesService {
     });
 
     return settlement;
+  }
+
+  async undoSettlement(
+    coachId: string,
+    settlementId: string,
+    actorId: string,
+  ) {
+    const settlement = await this.prisma.coachSettlement.findFirst({
+      where: { id: settlementId, coachId },
+    });
+    if (!settlement) {
+      throw new NotFoundException('التسوية غير موجودة');
+    }
+
+    let sessionsToRestore = settlement.sessionsCount ?? 0;
+    if (sessionsToRestore === 0 && settlement.notes) {
+      const match = /^تسوية (\d+) سيشن/.exec(settlement.notes);
+      if (match) sessionsToRestore = Number(match[1]);
+    }
+
+    const restoredPayments = await this.prisma.$transaction(async (tx) => {
+      const updatedPayments = await tx.payment.updateMany({
+        where: { settlementId: settlement.id },
+        data: { settledAt: null, settlementId: null },
+      });
+
+      if (sessionsToRestore > 0) {
+        if (settlement.coachTrackId) {
+          await tx.coachTrack.update({
+            where: { id: settlement.coachTrackId },
+            data: { unsettledSessionsCount: { increment: sessionsToRestore } },
+          });
+        } else {
+          await tx.coach.update({
+            where: { id: coachId },
+            data: { unsettledSessionsCount: { increment: sessionsToRestore } },
+          });
+        }
+      }
+
+      await tx.coachSettlement.delete({ where: { id: settlement.id } });
+      return updatedPayments.count;
+    });
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'COACH_SETTLEMENT_UNDONE',
+      entityType: 'CoachSettlement',
+      entityId: settlement.id,
+      metadata: {
+        coachId,
+        coachTrackId: settlement.coachTrackId,
+        totalPaidToCoach: Number(settlement.totalPaidToCoach),
+        restoredPaymentsCount: restoredPayments,
+        restoredSessionsCount: sessionsToRestore,
+      },
+    });
+
+    return {
+      undone: true,
+      settlementId: settlement.id,
+      restoredPaymentsCount: restoredPayments,
+      restoredSessionsCount: sessionsToRestore,
+    };
   }
 
   async getMyPortal(caller: AuthenticatedUser, month?: number, year?: number) {

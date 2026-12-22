@@ -412,6 +412,7 @@ model CoachSettlement {
   salaryTotal       Decimal   @default(0.00) @db.Decimal(10, 2)
   totalPaidToCoach  Decimal   @db.Decimal(10, 2)
   paymentsCount     Int       @default(0)
+  sessionsCount     Int       @default(0)
   periodFrom        DateTime
   periodTo          DateTime
   settledById       String

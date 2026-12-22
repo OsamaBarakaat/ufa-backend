@@ -382,4 +382,14 @@ export class CoachesController {
       user.id,
     );
   }
+
+  @Delete(':id/settlements/:settlementId')
+  @RequirePermissions('coaches:write')
+  undoSettlement(
+    @Param('id') id: string,
+    @Param('settlementId') settlementId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.coachesService.undoSettlement(id, settlementId, user.id);
+  }
 }
